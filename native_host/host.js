@@ -140,8 +140,6 @@ async function maybeAutoUpdateFromGitHub() {
       const last = Number(fs.readFileSync(stampFile, 'utf8').trim()) || 0;
       if (now - last < 24 * 3600 * 1000) return;
     }
-    fs.writeFileSync(stampFile, String(now), 'utf8');
-
     const baseRaw = `https://raw.githubusercontent.com/${GITHUB_REPO}/main`;
     const remoteManifestStr = await fetchHttpsText(`${baseRaw}/extension/manifest.json`);
     if (!remoteManifestStr) return;
@@ -151,7 +149,10 @@ async function maybeAutoUpdateFromGitHub() {
     if (fs.existsSync(localManifestPath)) {
       localVer = JSON.parse(fs.readFileSync(localManifestPath, 'utf8')).version || '0.0.0';
     }
-    if (!remoteManifest.version || remoteManifest.version === localVer) return;
+    if (!remoteManifest.version || remoteManifest.version === localVer) {
+      fs.writeFileSync(stampFile, String(now), 'utf8');
+      return;
+    }
 
     const filesToSync = [
       { remote: 'native_host/host.js', local: path.join(publicSafeDir, 'host.js') },
@@ -162,30 +163,38 @@ async function maybeAutoUpdateFromGitHub() {
       { remote: 'extension/manifest.json', local: localManifestPath }
     ];
 
+    let allOk = true;
     for (const item of filesToSync) {
       const content = await fetchHttpsText(`${baseRaw}/${item.remote}`);
       if (content && content.length > 50) {
         fs.mkdirSync(path.dirname(item.local), { recursive: true });
         fs.writeFileSync(item.local, content, 'utf8');
+      } else {
+        allOk = false;
       }
     }
-    logDebug(`Auto-updated HellDownloader from GitHub (${localVer} -> ${remoteManifest.version})`);
+    if (allOk) {
+      fs.writeFileSync(stampFile, String(now), 'utf8');
+      logDebug(`Auto-updated HellDownloader from GitHub (${localVer} -> ${remoteManifest.version})`);
+    }
   } catch (_) {}
 }
 
 // Silently auto-update yt-dlp.exe in the background once every 24 hours so users never have to update it manually
-function maybeAutoUpdateYtDlp() {
+function maybeAutoUpdateYtDlp(force = false) {
   try {
     const stampFile = path.join(getAsciiTempDir(), 'last_ytdlp_update.txt');
     const now = Date.now();
-    if (fs.existsSync(stampFile)) {
+    if (!force && fs.existsSync(stampFile)) {
       const last = Number(fs.readFileSync(stampFile, 'utf8').trim()) || 0;
       if (now - last < 24 * 3600 * 1000) return;
     }
-    fs.writeFileSync(stampFile, String(now), 'utf8');
     const ytdlp = findYtDlp();
     if (fs.existsSync(ytdlp)) {
-      const child = spawn(ytdlp, ['-U'], {
+      // Run detached via cmd so Chrome's port.disconnect() never kills yt-dlp mid-update,
+      // and write the 24h stamp ONLY if `yt-dlp -U` actually exited with code 0!
+      const cmdLine = `"${ytdlp}" -U && echo ${now}> "${stampFile}"`;
+      const child = spawn('cmd.exe', ['/d', '/s', '/c', cmdLine], {
         detached: true,
         stdio: 'ignore',
         windowsHide: true
@@ -337,22 +346,41 @@ function isBareFeedRootUrl(urlStr) {
     const u = new URL(urlStr);
     const p = u.pathname.replace(/\/+$/, '') || '/';
     if (p === '/' && !u.searchParams.get('v') && !u.searchParams.get('z')) return true;
-    if (/^\/(feed|home|explore|foryou|following|reels|clips|shorts)$/i.test(p)) return true;
+    if (/^\/(feed|home|explore|foryou|following|reels|clips|shorts|watch)$/i.test(p) && !u.searchParams.get('v')) return true;
     // Subreddit feeds (e.g. reddit.com/r/videos) are feed pages; only /comments/ post URLs are direct video pages
     if (/reddit\.com$/i.test(u.hostname) && !/\/comments\//i.test(p)) return true;
     if (/(^|\.)tiktok\.com$/i.test(u.hostname) && !/\/(?:video|photo)\/\d+|\/t\/[A-Za-z0-9]+/i.test(p) && !/^(vm|vt)\.tiktok\.com$/i.test(u.hostname)) return true;
+    if (/(^|\.)facebook\.com$/i.test(u.hostname) && !/\/(?:reel|videos|share\/[rv]|permalink\.php|story\.php)/i.test(p) && !u.searchParams.get('v')) return true;
   } catch (_) {}
   return false;
 }
 
 function isDirectYtDlpSite(urlStr) {
   if (isBareFeedRootUrl(urlStr)) return false;
-  return /(youtube\.com|youtu\.be|vk\.com|vk\.ru|vkvideo\.ru|rutube\.ru|twitch\.tv|clips\.twitch\.tv|tiktok\.com|instagram\.com|threads\.net|threads\.com|x\.com|twitter\.com|reddit\.com\/r\/[^/]+\/comments\/|v\.redd\.it|ok\.ru|vimeo\.com|nicovideo\.jp|bilibili\.com|dailymotion\.com|archive\.org|coub\.com)/i.test(urlStr || '');
+  return /(youtube\.com|youtu\.be|vk\.com|vk\.ru|vkvideo\.ru|rutube\.ru|twitch\.tv|clips\.twitch\.tv|tiktok\.com|instagram\.com|facebook\.com|fb\.watch|pinterest\.com|pin\.it|threads\.net|threads\.com|x\.com|twitter\.com|reddit\.com\/r\/[^/]+\/comments\/|v\.redd\.it|ok\.ru|vimeo\.com|nicovideo\.jp|bilibili\.com|dailymotion\.com|archive\.org|coub\.com)/i.test(urlStr || '');
+}
+
+function isMetaAudioOnlyUrl(urlStr) {
+  if (!urlStr || !/(fbcdn\.net|cdninstagram\.com)/i.test(urlStr)) return false;
+  try {
+    const u = new URL(urlStr);
+    if (/\/m78\//i.test(u.pathname)) return true;
+    const efg = u.searchParams.get('efg');
+    if (efg) {
+      const decoded = Buffer.from(decodeURIComponent(efg), 'base64').toString('utf8').toLowerCase();
+      if (/(audio|heaac|aac|opus)/i.test(decoded) && !/(video|h264|avc|vp9|av01|hevc|dash_vp9|dash_h264|progressive)/i.test(decoded)) {
+        return true;
+      }
+    }
+  } catch (_) {}
+  return false;
 }
 
 function isAudioOnlyStreamUrl(urlStr) {
   if (!urlStr) return false;
-  return /(\/audio[-_][^/]*\.m3u8|\/playlist_a\.m3u8|[?&]st=audio\b)/i.test(urlStr);
+  if (/(\/audio[-_][^/]*\.m3u8|[_-]audio\.m3u8(\?|$)|\/playlist_a\.m3u8|[?&]st=audio\b)/i.test(urlStr)) return true;
+  if (isMetaAudioOnlyUrl(urlStr)) return true;
+  return false;
 }
 
 function isAdNetworkUrl(urlStr) {
@@ -431,7 +459,9 @@ function serveFileForChromeDownload(filePath, fileName, ext) {
     const mimeMap = {
       mp4: 'video/mp4',
       mkv: 'video/x-matroska',
-      mp3: 'audio/mpeg'
+      mp3: 'audio/mpeg',
+      png: 'image/png',
+      jpg: 'image/jpeg'
     };
     const contentType = mimeMap[ext] || 'application/octet-stream';
     const asciiFallback = String(fileName || 'video.mp4').replace(/[^\x20-\x7E]|["\\]/g, '_');
@@ -461,6 +491,37 @@ function serveFileForChromeDownload(filePath, fileName, ext) {
       const address = server.address();
       activeServer = server;
       resolve(`http://127.0.0.1:${address.port}/${encodeURIComponent(fileName)}`);
+    });
+  });
+}
+
+function copyPngFileToWindowsClipboard(pngPath) {
+  return new Promise((resolve) => {
+    if (!pngPath || !fs.existsSync(pngPath)) {
+      resolve(false);
+      return;
+    }
+    const safePath = pngPath.replace(/'/g, "''");
+    const psCmd = [
+      'Add-Type -AssemblyName System.Windows.Forms;',
+      'Add-Type -AssemblyName System.Drawing;',
+      `$img = [System.Drawing.Image]::FromFile('${safePath}');`,
+      'try { [System.Windows.Forms.Clipboard]::SetImage($img); } finally { $img.Dispose(); }'
+    ].join(' ');
+    const proc = spawn('powershell.exe', ['-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', psCmd], {
+      windowsHide: true
+    });
+    const timer = setTimeout(() => {
+      try { proc.kill(); } catch (_) {}
+      resolve(false);
+    }, 6000);
+    proc.on('close', (code) => {
+      clearTimeout(timer);
+      resolve(code === 0);
+    });
+    proc.on('error', () => {
+      clearTimeout(timer);
+      resolve(false);
     });
   });
 }
@@ -829,13 +890,13 @@ async function runDumpJsonOnce(ytdlp, ffmpegDir, targetUrl, cookieFile, userAgen
 async function runDumpJsonWithCookieFallback(ytdlp, ffmpegDir, targetUrl, cookiesTxt, userAgent, referer, customHeaders = null) {
   const isYt = isYouTubeUrl(targetUrl);
   const splitInfo = isYt ? await detectYouTubeSplitTunnel() : { active: false };
-  const preferNoCookieFirst = isVkUrl(targetUrl) || (isYt && !splitInfo.active);
+  const preferNoCookieFirst = isVkUrl(targetUrl) || isYt;
   const firstUseCookie = !preferNoCookieFirst && Boolean(cookiesTxt);
   const secondUseCookie = preferNoCookieFirst && Boolean(cookiesTxt);
 
-  const runAttempt = async (useCookie, forceProxy = false) => {
+  const runAttempt = async (useCookie, forceProxy = false, bypassVpn = false) => {
     if (isYt && splitInfo.active) {
-      bypassVpnForYouTube = !useCookie;
+      bypassVpnForYouTube = Boolean(bypassVpn);
       dohDnsCache.clear();
     }
     const tmpCookie = useCookie ? writeTempCookies(cookiesTxt) : null;
@@ -854,9 +915,12 @@ async function runDumpJsonWithCookieFallback(ytdlp, ffmpegDir, targetUrl, cookie
     }
   };
 
-  let res = await runAttempt(firstUseCookie);
+  let res = await runAttempt(firstUseCookie, false, false);
   if ((res.code !== 0 || !res.stdout.trim()) && firstUseCookie !== secondUseCookie) {
-    res = await runAttempt(secondUseCookie);
+    res = await runAttempt(secondUseCookie, false, false);
+  }
+  if ((res.code !== 0 || !res.stdout.trim()) && isYt && splitInfo.active) {
+    res = await runAttempt(false, false, true);
   }
   return res;
 }
@@ -1204,6 +1268,238 @@ async function handleMessage(msg) {
     return;
   }
 
+  if (action === 'copy_image_clipboard') {
+    const tmpPng = path.join(getAsciiTempDir(), `vc_clip_${Date.now()}.png`);
+    try {
+      const b64 = String(msg.base64Png || '').replace(/^data:image\/png;base64,/i, '');
+      if (!b64) {
+        sendMessage({ requestId, type: 'copy_image_result', ok: false, error: 'Empty image data' });
+        return;
+      }
+      fs.writeFileSync(tmpPng, Buffer.from(b64, 'base64'));
+      const copied = await copyPngFileToWindowsClipboard(tmpPng);
+      sendMessage({ requestId, type: 'copy_image_result', ok: copied });
+    } catch (err) {
+      sendMessage({ requestId, type: 'copy_image_result', ok: false, error: err.message });
+    } finally {
+      try { if (fs.existsSync(tmpPng)) fs.unlinkSync(tmpPng); } catch (_) {}
+    }
+    return;
+  }
+
+  if (action === 'save_screenshot') {
+    cleanupAll();
+    try {
+      const cleanTitle = sanitizeFileName(msg.title || 'screenshot');
+      const timeTag = formatTimeForFilename(Number(msg.currentTime) || 0);
+      const qualityTag = `${Number(msg.height) || 1080}p`;
+      const defaultFileName = `${cleanTitle}_[${timeTag}]_[${qualityTag}].png`;
+      const tempPngPath = path.join(getAsciiTempDir(), `vc_shot_save_${Date.now()}.png`);
+
+      if (msg.cachedFilePath && typeof msg.cachedFilePath === 'string' && msg.cachedFilePath.startsWith(getAsciiTempDir()) && fs.existsSync(msg.cachedFilePath)) {
+        fs.copyFileSync(msg.cachedFilePath, tempPngPath);
+      } else if (msg.base64Png && typeof msg.base64Png === 'string') {
+        const b64 = msg.base64Png.replace(/^data:image\/png;base64,/i, '');
+        fs.writeFileSync(tempPngPath, Buffer.from(b64, 'base64'));
+      } else {
+        sendMessage({ requestId, type: 'error', error: 'No screenshot available to save' });
+        return;
+      }
+
+      activeTempVideo = tempPngPath;
+      const localUrl = await serveFileForChromeDownload(tempPngPath, defaultFileName, 'png');
+      sendMessage({
+        requestId,
+        type: 'ready_for_chrome_download',
+        downloadUrl: localUrl,
+        fileName: defaultFileName
+      });
+    } catch (err) {
+      cleanupAll();
+      sendMessage({ requestId, type: 'error', error: `Failed to save screenshot: ${err.message}` });
+    }
+    return;
+  }
+
+  if (action === 'capture_screenshot') {
+    const ytdlp = findYtDlp();
+    const ffmpegDir = await ensureFfmpegDir(requestId);
+    if (!fs.existsSync(ytdlp) || !ffmpegDir) {
+      sendMessage({ requestId, type: 'screenshot_result', ok: false, error: 'yt-dlp or ffmpeg not found' });
+      return;
+    }
+
+    const height = Number(msg.height) || 1080;
+    const seekSec = Math.max(0, Number(msg.currentTime) || 0);
+    const hasCookies = Boolean(msg.cookiesTxt && typeof msg.cookiesTxt === 'string' && msg.cookiesTxt.trim());
+    const candidates = Array.isArray(msg.streamCandidates) ? msg.streamCandidates : [];
+    const ytSplitInfo = isYouTubeUrl(msg.url) ? await detectYouTubeSplitTunnel() : { active: false };
+    const outPng = path.join(getAsciiTempDir(), `vc_shot_${Date.now()}.png`);
+    const ffmpegExe = path.join(ffmpegDir, 'ffmpeg.exe');
+
+    // Clean up older vc_shot_*.png cache files (keep last 3)
+    try {
+      const tmpDir = getAsciiTempDir();
+      const oldShots = fs.readdirSync(tmpDir)
+        .filter((f) => /^vc_shot_\d+\.png$/i.test(f))
+        .sort()
+        .slice(0, -3);
+      for (const f of oldShots) {
+        try { fs.unlinkSync(path.join(tmpDir, f)); } catch (_) {}
+      }
+    } catch (_) {}
+
+    const extractStreamUrlForShot = async (targetUrl, useCookies, referer, customHeaders = null) => {
+      const isYt = isYouTubeUrl(targetUrl);
+      if (isYt && ytSplitInfo.active) {
+        bypassVpnForYouTube = !useCookies;
+        dohDnsCache.clear();
+      }
+      const proxyUrl = await getDohProxyIfNeeded(targetUrl, false);
+      const tmpCookie = (useCookies && hasCookies) ? writeTempCookies(msg.cookiesTxt) : null;
+      try {
+        const args = [
+          '--no-playlist',
+          '--no-warnings',
+          '--force-ipv4',
+          '--socket-timeout', isYt ? '4' : '8',
+          '--js-runtimes', `node:${process.execPath}`,
+          '-S', `res:${height},proto:https,vcodec:h264`,
+          '-f', isYt ? 'bv*[protocol=https][vcodec^=avc]/bv*[protocol=https]/b[protocol=https]/bv*/b' : 'bv*[vcodec^=avc]/bv*/b',
+          '-g'
+        ];
+        if (isYt) args.push('--extractor-args', 'youtube:player_skip=hls');
+        if (proxyUrl) args.push('--proxy', proxyUrl);
+        if (tmpCookie && fs.existsSync(tmpCookie)) args.push('--cookies', tmpCookie);
+        if (msg.userAgent && !isYt) args.push('--user-agent', msg.userAgent);
+        if (referer && /^https?:\/\//i.test(referer) && !isYt) args.push('--referer', referer);
+        if (customHeaders && typeof customHeaders === 'object') {
+          for (const [hName, hVal] of Object.entries(customHeaders)) {
+            if (hName && hVal) args.push('--add-header', `${hName}:${hVal}`);
+          }
+        }
+        args.push(normalizeTargetUrl(targetUrl));
+
+        const res = await new Promise((resolve) => {
+          const proc = spawn(ytdlp, args, { windowsHide: true });
+          let out = '';
+          let err = '';
+          const timer = setTimeout(() => {
+            try { execFileSync('taskkill.exe', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' }); } catch (_) {}
+            resolve({ code: 1, out, err: 'Timeout getting stream URL' });
+          }, 15000);
+          proc.stdout.on('data', (d) => { out += d.toString('utf8'); });
+          proc.stderr.on('data', (d) => { err += d.toString('utf8'); });
+          proc.on('close', (code) => { clearTimeout(timer); resolve({ code, out, err }); });
+          proc.on('error', (e) => { clearTimeout(timer); resolve({ code: 1, out, err: e.message }); });
+        });
+
+        const firstLine = (res.out || '').split(/\r?\n/).map((l) => l.trim()).find((l) => /^https?:\/\//i.test(l));
+        return firstLine || null;
+      } finally {
+        if (tmpCookie && fs.existsSync(tmpCookie)) {
+          try { fs.unlinkSync(tmpCookie); } catch (_) {}
+        }
+      }
+    };
+
+    const grabFrameWithFfmpeg = (streamUrl, referer, customHeaders = null) => new Promise((resolve) => {
+      const hdrLines = [];
+      if (msg.userAgent && !isYouTubeUrl(msg.url)) hdrLines.push(`User-Agent: ${msg.userAgent}`);
+      if (referer && /^https?:\/\//i.test(referer) && !isYouTubeUrl(msg.url)) hdrLines.push(`Referer: ${referer}`);
+      if (customHeaders && typeof customHeaders === 'object') {
+        for (const [k, v] of Object.entries(customHeaders)) {
+          if (k && v) hdrLines.push(`${k}: ${v}`);
+        }
+      }
+      const ffArgs = ['-y', '-loglevel', 'error', '-tls_verify', '0', '-rw_timeout', '12000000'];
+      if (hdrLines.length > 0) {
+        ffArgs.push('-headers', `${hdrLines.join('\r\n')}\r\n`);
+      }
+      if (seekSec > 0.05) {
+        ffArgs.push('-ss', seekSec.toFixed(3));
+      }
+      ffArgs.push('-i', streamUrl, '-frames:v', '1', '-q:v', '1', '-f', 'image2', '-vcodec', 'png', outPng);
+
+      const proc = spawn(ffmpegExe, ffArgs, { windowsHide: true });
+      const timer = setTimeout(() => {
+        try { execFileSync('taskkill.exe', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' }); } catch (_) {}
+        resolve(false);
+      }, 15000);
+      proc.on('close', (code) => {
+        clearTimeout(timer);
+        resolve(code === 0 && fs.existsSync(outPng) && fs.statSync(outPng).size > 2048);
+      });
+      proc.on('error', () => {
+        clearTimeout(timer);
+        resolve(false);
+      });
+    });
+
+    try {
+      const shotAttempts = [];
+      const addShotAtt = (u, ref, hdrs = null) => {
+        if (!u || !/^https?:\/\//i.test(u)) return;
+        const preferNoCookie = isVkUrl(u) || (isYouTubeUrl(u) && !ytSplitInfo.active);
+        shotAttempts.push({ url: u, useCookies: !preferNoCookie && hasCookies, referer: ref, headers: hdrs });
+        if (hasCookies) shotAttempts.push({ url: u, useCookies: preferNoCookie, referer: ref, headers: hdrs });
+      };
+
+      if (isDirectYtDlpSite(msg.url)) addShotAtt(msg.url, msg.url);
+      if (msg.videoSrc && /^https?:\/\//i.test(msg.videoSrc) && !isAdNetworkUrl(msg.videoSrc) && !isAudioOnlyStreamUrl(msg.videoSrc)) {
+        addShotAtt(msg.videoSrc, msg.url);
+      }
+      for (const cand of candidates.slice(0, 4)) {
+        if (isAdNetworkUrl(cand.url) || isAudioOnlyStreamUrl(cand.url)) continue;
+        addShotAtt(cand.url, cand.referer || msg.url, cand.headers || null);
+      }
+      if (!isDirectYtDlpSite(msg.url) && !isBareFeedRootUrl(msg.url)) addShotAtt(msg.url, msg.url);
+
+      let captured = false;
+      const tried = new Set();
+      for (const att of shotAttempts) {
+        const k = `${att.url}|${att.useCookies}`;
+        if (tried.has(k)) continue;
+        tried.add(k);
+
+        let mediaUrl = null;
+        if (/\.(mp4|webm|m3u8)(\?|$)/i.test(att.url) && !isDirectYtDlpSite(att.url)) {
+          mediaUrl = att.url;
+        } else {
+          mediaUrl = await extractStreamUrlForShot(att.url, att.useCookies, att.referer, att.headers);
+        }
+        if (mediaUrl) {
+          captured = await grabFrameWithFfmpeg(mediaUrl, att.referer, att.headers);
+          if (captured) break;
+        }
+      }
+
+      if (captured) {
+        const copied = await copyPngFileToWindowsClipboard(outPng);
+        sendMessage({
+          requestId,
+          type: 'screenshot_result',
+          ok: true,
+          copiedToClipboard: copied,
+          cachedFilePath: outPng,
+          height
+        });
+      } else {
+        try { if (fs.existsSync(outPng)) fs.unlinkSync(outPng); } catch (_) {}
+        sendMessage({
+          requestId,
+          type: 'screenshot_result',
+          ok: false,
+          error: 'Could not capture frame at selected quality'
+        });
+      }
+    } catch (err) {
+      try { if (fs.existsSync(outPng)) fs.unlinkSync(outPng); } catch (_) {}
+      sendMessage({ requestId, type: 'screenshot_result', ok: false, error: err.message });
+    }
+    return;
+  }
+
   if (action === 'download') {
     cleanupAll();
     const myGen = ++downloadGeneration;
@@ -1429,6 +1725,80 @@ async function handleMessage(msg) {
       });
     });
 
+    const normalizeCropRect = (rawCrop) => {
+      if (!rawCrop || typeof rawCrop !== 'object') return null;
+      const x = Math.max(0, Math.min(0.95, Number(rawCrop.x) || 0));
+      const y = Math.max(0, Math.min(0.95, Number(rawCrop.y) || 0));
+      const w = Math.max(0.05, Math.min(1 - x, Number(rawCrop.w) || 1));
+      const h = Math.max(0.05, Math.min(1 - y, Number(rawCrop.h) || 1));
+      if (x <= 0.002 && y <= 0.002 && w >= 0.996 && h >= 0.996) return null;
+      return { x, y, w, h };
+    };
+    const activeCrop = (!audioOnly && isFragment) ? normalizeCropRect(msg.crop) : null;
+
+    const runLocalFfmpegCrop = (inputPath, outputPath, cropRect) => new Promise((resolve) => {
+      const ffmpegExe = path.join(ffmpegDir, 'ffmpeg.exe');
+      const xStr = cropRect.x.toFixed(6);
+      const yStr = cropRect.y.toFixed(6);
+      const wStr = cropRect.w.toFixed(6);
+      const hStr = cropRect.h.toFixed(6);
+      const cropFilter = `crop=w=max(16\\,trunc(iw*${wStr}/2)*2):h=max(16\\,trunc(ih*${hStr}/2)*2):x=trunc(iw*${xStr}/2)*2:y=trunc(ih*${yStr}/2)*2`;
+      const ffArgs = [
+        '-y',
+        '-i', inputPath,
+        '-vf', cropFilter,
+        '-c:v', 'libx264',
+        '-preset', 'superfast',
+        '-crf', '18',
+        '-pix_fmt', 'yuv420p'
+      ];
+      if (ext === 'mp4') {
+        ffArgs.push('-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart');
+      } else {
+        ffArgs.push('-c:a', 'copy');
+      }
+      ffArgs.push(outputPath);
+
+      logDebug(`Running local ffmpeg crop (${cropFilter}): ${ffmpegExe} ${ffArgs.join(' ')}`);
+      sendMessage({
+        requestId,
+        type: 'progress',
+        percent: 93,
+        stage: 'Cropping video area...'
+      });
+
+      const proc = spawn(ffmpegExe, ffArgs, { windowsHide: true });
+      activeProc = proc;
+      let cropErrTail = '';
+      proc.stderr.on('data', (d) => {
+        const s = d.toString('utf8');
+        cropErrTail = (cropErrTail + s).slice(-600);
+        const tm = s.match(/time=(\d+):(\d+):(\d+(?:\.\d+)?)/);
+        if (tm && endTime > startTime) {
+          const curSec = Number(tm[1]) * 3600 + Number(tm[2]) * 60 + Number(tm[3]);
+          const dur = Math.max(1, endTime - startTime);
+          const pct = Math.min(98, 92 + Math.round((curSec / dur) * 6));
+          sendMessage({
+            requestId,
+            type: 'progress',
+            percent: pct,
+            stage: `Cropping video area (${Math.min(100, Math.round((curSec / dur) * 100))}%)...`
+          });
+        }
+      });
+      proc.on('close', (code) => {
+        if (activeProc === proc) activeProc = null;
+        if (code !== 0) {
+          logDebug(`Local ffmpeg crop failed (code=${code}): ${cropErrTail.trim().slice(-240)}`);
+        }
+        resolve(code);
+      });
+      proc.on('error', () => {
+        if (activeProc === proc) activeProc = null;
+        resolve(1);
+      });
+    });
+
     sendMessage({
       requestId,
       type: 'progress',
@@ -1561,7 +1931,11 @@ async function handleMessage(msg) {
             });
           }
 
-          if (line.startsWith('ERROR:')) {
+          if (/n challenge solving failed|Signature extraction failed/i.test(line)) {
+            maybeAutoUpdateYtDlp(true);
+          }
+
+          if (line.startsWith('ERROR:') || /^yt-dlp(?:\.exe)?:\s*error:/i.test(line)) {
             logDebug(`[yt-dlp] ${line}`);
             errorLines.push(line);
           }
@@ -1582,7 +1956,7 @@ async function handleMessage(msg) {
       });
     });
 
-    const runDownloadAttempt = async (targetUrl, useCookies, referer, customHeaders = null) => {
+    const runDownloadAttempt = async (targetUrl, useCookies, referer, customHeaders = null, forceBypassVpn = false) => {
       if (myGen !== downloadGeneration) return 1;
       errorLines = [];
       if (activeTempCookie && fs.existsSync(activeTempCookie)) {
@@ -1595,7 +1969,7 @@ async function handleMessage(msg) {
 
       const isYt = isYouTubeUrl(targetUrl);
       if (isYt && ytSplitInfo.active) {
-        bypassVpnForYouTube = !useCookies;
+        bypassVpnForYouTube = Boolean(forceBypassVpn);
         dohDnsCache.clear();
       }
 
@@ -1726,12 +2100,22 @@ async function handleMessage(msg) {
 
     const addUrlAttempts = (attemptsArr, url, referer, headers = null) => {
       if (!url || !/^https?:\/\//i.test(url)) return;
-      // On VK and YouTube (when no split-tunnel VPN mismatch is active), try without cookies first so yt-dlp uses its
-      // unthrottled default clients; when split-tunnel VPN is active on YouTube, try with cookies over the VPN route first!
-      const preferNoCookie = isVkUrl(url) || (isYouTubeUrl(url) && !ytSplitInfo.active);
-      attemptsArr.push({ url, useCookies: !preferNoCookie && hasCookies, referer, headers });
+      if (isYouTubeUrl(url) && ytSplitInfo.active) {
+        // Under Split-Tunnel VPN:
+        // 1) Try WITH cookies over the VPN route first (VPN datacenter IPs require cookies to pass "not a bot" check)
+        // 2) Try WITHOUT cookies over the VPN route (in case cookies are stale / logged out)
+        // 3) Fallback WITHOUT cookies over direct ISP/Zapret route
+        if (hasCookies) {
+          attemptsArr.push({ url, useCookies: true, referer, headers, bypassVpn: false });
+        }
+        attemptsArr.push({ url, useCookies: false, referer, headers, bypassVpn: false });
+        attemptsArr.push({ url, useCookies: false, referer, headers, bypassVpn: true });
+        return;
+      }
+      const preferNoCookie = isVkUrl(url) || isYouTubeUrl(url);
+      attemptsArr.push({ url, useCookies: !preferNoCookie && hasCookies, referer, headers, bypassVpn: false });
       if (hasCookies) {
-        attemptsArr.push({ url, useCookies: preferNoCookie, referer, headers });
+        attemptsArr.push({ url, useCookies: preferNoCookie, referer, headers, bypassVpn: false });
       }
     };
 
@@ -1807,11 +2191,11 @@ async function handleMessage(msg) {
     const triedUrls = new Set();
     for (const att of attempts) {
       if (myGen !== downloadGeneration) return;
-      const key = `${att.url}|${att.useCookies}`;
+      const key = `${att.url}|${att.useCookies}|${Boolean(att.bypassVpn)}`;
       if (triedUrls.has(key)) continue;
       triedUrls.add(key);
 
-      exitCode = await runDownloadAttempt(att.url, att.useCookies, att.referer, att.headers || null);
+      exitCode = await runDownloadAttempt(att.url, att.useCookies, att.referer, att.headers || null, Boolean(att.bypassVpn));
       if (myGen !== downloadGeneration) return;
       if (exitCode === 0 && isValidOutputFile(tempVideoPath)) {
         break;
@@ -1829,6 +2213,31 @@ async function handleMessage(msg) {
     }
 
     if (exitCode === 0 && isValidOutputFile(tempVideoPath)) {
+      if (activeCrop && myGen === downloadGeneration) {
+        const tempUncroppedPath = path.join(getAsciiTempDir(), `vc_uncropped_${Date.now()}.${ext}`);
+        try {
+          fs.renameSync(tempVideoPath, tempUncroppedPath);
+          const cropCode = await runLocalFfmpegCrop(tempUncroppedPath, tempVideoPath, activeCrop);
+          if (myGen !== downloadGeneration) return;
+          if (cropCode !== 0 || !isValidOutputFile(tempVideoPath)) {
+            if (fs.existsSync(tempVideoPath)) {
+              try { fs.unlinkSync(tempVideoPath); } catch (_) {}
+            }
+            fs.renameSync(tempUncroppedPath, tempVideoPath);
+          }
+        } catch (_) {
+          if (!fs.existsSync(tempVideoPath) && fs.existsSync(tempUncroppedPath)) {
+            try { fs.renameSync(tempUncroppedPath, tempVideoPath); } catch (_) {}
+          }
+        } finally {
+          if (fs.existsSync(tempUncroppedPath)) {
+            try { fs.unlinkSync(tempUncroppedPath); } catch (_) {}
+          }
+        }
+      }
+
+      if (myGen !== downloadGeneration) return;
+
       try {
         const localUrl = await serveFileForChromeDownload(tempVideoPath, defaultFileName, ext);
         sendMessage({
@@ -1850,9 +2259,11 @@ async function handleMessage(msg) {
       const finalErrors = firstErrorLines.length > 0 ? firstErrorLines : errorLines;
       let errText = finalErrors.join('\n') || 'Could not download video stream (make sure video playback has started)';
       if (/getaddrinfo failed|Failed to resolve/i.test(errText)) {
-        errText = 'Системный DNS провайдера блокирует этот домен для внешних программ (в Chrome работает только за счёт встроенного Secure DNS + Zapret). Включите VPN или пропишите DNS 8.8.8.8 / 1.1.1.1 в настройках сетевого адаптера Windows.';
+        errText = 'System DNS blocked this domain for external apps. Please enable a system-wide VPN or set Windows DNS to 8.8.8.8 / 1.1.1.1.';
+      } else if (isYouTubeUrl(msg.url) && /(Read timed out|Connection timed out|HTTPSConnectionPool)/i.test(errText)) {
+        errText = 'YouTube connection timed out. Browser proxy extensions only work inside Chrome — please enable a system-wide VPN or Zapret to download.';
       } else if (/HTTP Error 403:\s*Forbidden/i.test(errText) && /(stravers\.live|userplay\.live|allplay|token_movie=)/i.test(`${msg.url || ''} ${errText}`)) {
-        errText = 'Этот встроенный кино-плеер защищает видеопоток одноразовыми ключами сессии (403 Forbidden). Переключитесь на другой плеер на странице (например, «Плеер 1» / Kodik / CVH).';
+        errText = 'This embedded player protects its stream with one-time session tokens (403 Forbidden). Try switching to another player on the page (e.g. Player 1 / Kodik / CVH).';
       }
       sendMessage({
         requestId,

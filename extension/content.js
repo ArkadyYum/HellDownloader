@@ -18,7 +18,7 @@
 
   // Clean up any leftover DOM nodes from an earlier extension reload
   try {
-    document.querySelectorAll('#vc-clipper-panel, #vc-native-markers, #vc-drag-shield, #vc-video-highlight').forEach((el) => el.remove());
+    document.querySelectorAll('#vc-clipper-panel, #vc-native-markers, #vc-drag-shield, #vc-video-highlight, #vc-crop-overlay, #vc-flash-overlay').forEach((el) => el.remove());
   } catch (_) {}
 
   try {
@@ -308,12 +308,13 @@
           pRect.height <= vRect.height * 1.2 + 56 &&
           pRect.height >= vRect.height * 0.75);
 
-      // Only allow climbing into a much wider pillarbox container (e.g. OK.ru / Vimeo / TikTok theater box) if an explicit player progress/timeline bar inside it actually spans wider than the video!
+      // Only allow climbing into a much wider pillarbox container (e.g. OK.ru / Vimeo / TikTok / VK theater box) if an explicit player progress/timeline bar inside it actually spans wider than the video!
       let hasWiderControls = false;
       if (pRect.width > vRect.width + 40 && singleVideoInside && !hasSiteNav) {
-        const wideCandidates = parent.querySelectorAll?.(
-          '[class*="progress" i], [class*="seek" i], [class*="timeline" i], [class*="time_bar" i], [data-e2e*="progress" i], [role="slider"]'
-        ) || [];
+        const wideCandidates = queryAllDeep(
+          '[class*="progress" i], [class*="seek" i], [class*="timeline" i], [class*="time_bar" i], [class*="slider" i], [data-e2e*="progress" i], [role="slider"]',
+          parent
+        );
         for (const wc of wideCandidates) {
           const wr = wc.getBoundingClientRect();
           if (wr.width > vRect.width + 30 && wr.width <= pRect.width + 12 && wr.top >= pRect.top && wr.height <= 48) {
@@ -377,8 +378,8 @@
   function isNodeRelatedToPlayer(node, videoEl, playerRoot) {
     if (!node || !videoEl) return false;
     if (node === videoEl || node === playerRoot) return true;
-    if (node.id === 'vc-clipper-panel' || node.id === 'vc-native-markers' || node.id === 'vc-drag-shield' || node.id === 'vc-video-highlight') return true;
-    if (node.closest?.('#vc-clipper-panel, #vc-native-markers, #vc-drag-shield, #vc-video-highlight')) return true;
+    if (node.id === 'vc-clipper-panel' || node.id === 'vc-native-markers' || node.id === 'vc-drag-shield' || node.id === 'vc-video-highlight' || node.id === 'vc-crop-overlay' || node.id === 'vc-flash-overlay') return true;
+    if (node.closest?.('#vc-clipper-panel, #vc-native-markers, #vc-drag-shield, #vc-video-highlight, #vc-crop-overlay, #vc-flash-overlay')) return true;
     if (playerRoot && playerRoot.contains?.(node)) return true;
     if (node !== document.body && node !== document.documentElement && node.contains?.(videoEl) && countAllNonBlurredVideosIn(node) <= 1) return true;
     // Check if node is a sibling player control/overlay inside the same single-video container (e.g. TikTok/Ranvik controls)
@@ -565,7 +566,7 @@
     const path = typeof e?.composedPath === 'function' ? e.composedPath() : [];
     const target = path[0] || e?.target;
     if (!target || typeof target.closest !== 'function') return;
-    if (target.closest('#vc-clipper-panel, #vc-native-markers, #vc-drag-shield, #vc-video-highlight')) return;
+    if (target.closest('#vc-clipper-panel, #vc-native-markers, #vc-drag-shield, #vc-video-highlight, #vc-crop-overlay, #vc-flash-overlay')) return;
     let v = target.tagName === 'VIDEO' ? target : target.closest('video');
     if (!v && path.length > 0) {
       v = path.find((el) => el && el.tagName === 'VIDEO') || null;
@@ -900,7 +901,9 @@
           lower.includes('mime_type=video_mp4')
         ) {
           if (/\/(audio[-_][^/]*\.m3u8|playlist_a\.m3u8)(\?|$)/i.test(lower)) continue;
+          if (/[_-]audio\.m3u8(\?|$)/i.test(lower)) continue;
           if (/[?&]st=audio\b/i.test(lower)) continue;
+          if ((lower.includes('fbcdn.net') || lower.includes('cdninstagram.com')) && /\/m78\//i.test(lower)) continue;
           seen.add(u);
           const recencyBonus = Math.max(0, 18 - scored.length * 2);
           if (/\/(index|master|playlist)[-_]\d{3,4}p?\.m3u8(\?|$)/i.test(u)) {
@@ -966,11 +969,11 @@
   // Compute the outer player bounding box (combines visible vertical bounds from vRect with full horizontal width of playerRoot for Theater Mode / pillarboxed videos)
   function getOuterPlayerRect(videoEl, playerRoot, vRect) {
     if (!playerRoot || playerRoot === videoEl) return vRect;
-    // Portrait/vertical 9:16 videos (TikTok, Shorts, VK Clips, Reels, Ranvik) or clamped intrinsic boxes must never expand horizontally into full-screen pillarboxes
-    if (
-      (videoEl.videoHeight > 0 && videoEl.videoWidth > 0 && videoEl.videoHeight > videoEl.videoWidth) ||
-      vRect.width < videoEl.getBoundingClientRect().width - 30
-    ) {
+    const isPortraitVideo = videoEl.videoHeight > 0 && videoEl.videoWidth > 0 && videoEl.videoHeight > videoEl.videoWidth;
+    const rawW = videoEl.getBoundingClientRect().width;
+    // Portrait/vertical 9:16 videos (TikTok, Shorts, VK Clips, Reels) must never expand horizontally into full-screen pillarboxes.
+    // Landscape videos (e.g. 4:3 inside a 16:9 VK Video / YouTube player) SHOULD expand to playerRoot so full-width player timelines match!
+    if (isPortraitVideo || (rawW > 0 && vRect.width < rawW * 0.52)) {
       return vRect;
     }
     const pr = playerRoot.getBoundingClientRect();
@@ -1084,7 +1087,7 @@
     // Compute the outer player pane bounds (e.g. on TikTok where a 9:16 or 16:9 video sits inside a dark player pane whose progress bar is at the bottom of the pane)
     // Note: In multi-slide feed columns (like tiktok.com/ru-RU/ after scrolling past slide 1), the outer feed column can be taller than window.innerHeight while its horizontal bounds (cr.left .. cr.right) define the theater pane width!
     let outerPaneRect = pRect;
-    let paneCand = videoEl.parentElement;
+    let paneCand = videoEl.parentElement || (videoEl.getRootNode?.()?.host || null);
     for (let d = 0; d < 16 && paneCand && paneCand !== document.body && paneCand !== document.documentElement; d++) {
       const cr = paneCand.getBoundingClientRect();
       if (
@@ -1108,7 +1111,8 @@
           height: Math.max(0, clampedBottom - clampedTop)
         };
       }
-      paneCand = paneCand.parentElement;
+      const pRn = paneCand.getRootNode ? paneCand.getRootNode() : null;
+      paneCand = paneCand.parentElement || (pRn && pRn.host ? pRn.host : null);
     }
 
     const now = Date.now();
@@ -1180,6 +1184,8 @@
     }
 
     // 2. YouTube Watch & Embed player progress bar (works even when .ytp-autohide sets opacity: 0 on .ytp-chrome-bottom)
+    // Measure horizontal span from .ytp-progress-bar, and exact vertical center from the visible red/gray track (.ytp-progress-list / .ytp-play-progress)
+    // so taller hitboxes or new YouTube 2026 control bar heights never shift our markers downward!
     const ytPlayer = videoEl.closest('.html5-video-player, #movie_player');
     if (ytPlayer) {
       const ytBar = ytPlayer.querySelector('.ytp-progress-bar') || ytPlayer.querySelector('.ytp-progress-bar-container');
@@ -1187,18 +1193,28 @@
         const r = ytBar.getBoundingClientRect();
         const st = window.getComputedStyle(ytBar);
         if (r.width > 80 && st.display !== 'none') {
+          let visualTop = r.top;
+          let visualHeight = Math.max(4, Math.min(10, r.height || 6));
+          const innerTrack =
+            ytBar.querySelector('.ytp-progress-list') ||
+            ytBar.querySelector('.ytp-play-progress') ||
+            ytBar.querySelector('.ytp-load-progress');
+          if (innerTrack) {
+            const ir = innerTrack.getBoundingClientRect();
+            if (ir.height >= 1 && ir.height <= 18 && ir.top > pRect.top + 40 && ir.bottom <= pRect.bottom + 8) {
+              visualTop = ir.top;
+              visualHeight = Math.max(4, Math.min(10, ir.height));
+            }
+          }
+          const finalTop = visualTop > pRect.top + 40 ? visualTop : (pRect.bottom - 58);
           const safeRect = {
             left: r.left,
             width: r.width,
-            top: r.top > pRect.top + 40 ? r.top : (pRect.bottom - 47),
-            height: Math.max(6, r.height || 6),
-            bottom: (r.top > pRect.top + 40 ? r.top : (pRect.bottom - 47)) + Math.max(6, r.height || 6),
+            top: finalTop,
+            height: visualHeight,
+            bottom: finalTop + visualHeight,
             right: r.left + r.width
           };
-          ytBar.dataset.vcExplicit = '1';
-          cachedTimelineEl = ytBar;
-          cachedTimelineVideo = videoEl;
-          cachedTimelineAt = now;
           return { rect: safeRect, vRect, pRect, isExact: true, isExplicit: true };
         }
       }
@@ -1207,7 +1223,7 @@
         rect: {
           left: pRect.left + 12,
           width: Math.max(80, pRect.width - 24),
-          top: pRect.bottom - 47,
+          top: pRect.bottom - 58,
           height: 6
         },
         vRect,
@@ -1257,7 +1273,20 @@
         '.vkvp_time_bar',
         '.videoplayer_timeline',
         '.videoplayer_timeline_wrap',
+        '.videoplayer_slider',
+        '.videoplayer_slider_wrap',
+        '.video_player__slider',
+        '.video_player__timeline',
+        '.controls_progress',
+        '.controls_progress_bar',
+        '._slider',
+        '[class*="videoplayer_timeline"]',
+        '[class*="videoplayer_slider"]',
+        '[class*="video_player__slider"]',
+        '[class*="video_player__timeline"]',
         '[data-testid="video_player_timeline"]',
+        '[data-testid*="timeline" i]',
+        '[data-testid*="seek" i]',
         '.vjs-progress-control',
         '.plyr__progress',
         '.jw-slider-time .jw-rail',
@@ -1332,6 +1361,8 @@
               }
             }
 
+            const rawIdent = `${rawEl.className || ''} ${rawEl.id || ''} ${rawEl.getAttribute?.('aria-label') || ''} ${rawEl.getAttribute?.('data-testid') || ''}`.toLowerCase();
+            if (/(volume|sound|audio|mute|loudness|brightness|playback.?rate|speed)/i.test(rawIdent)) continue;
             if ((outerEl.querySelectorAll?.('button')?.length || 0) >= 2) continue;
             if ((outerEl.querySelectorAll?.('svg')?.length || 0) >= 3) continue;
             if (outerEl.querySelector?.('.fp-play, .fp-volume, .fp-elapsed, .fp-duration')) continue;
@@ -1416,6 +1447,7 @@
 
         let score = 0;
         const ident = `${el.className || ''} ${el.id || ''} ${el.getAttribute?.('aria-label') || ''} ${el.getAttribute?.('role') || ''}`.toLowerCase();
+        if (/(volume|sound|audio|mute|loudness|brightness|playback.?rate|speed)/i.test(ident)) continue;
         const parentIdent = `${el.parentElement?.className || ''} ${el.parentElement?.id || ''}`.toLowerCase();
         if (/progress|timeline|time.?bar|seek|scrub|slider|rail|track|line|range/.test(ident)) {
           score += 65;
@@ -1526,6 +1558,9 @@
   let markersEl = null;
   let dragShieldEl = null;
   let videoHighlightEl = null;
+  let cropOverlayEl = null;
+  let flashOverlayEl = null;
+  let flashHideTimer = null;
   let isOpen = false;
   let remoteOpen = false;
   let isAdvancedView = false;
@@ -1540,15 +1575,21 @@
   const chaptersCache = new Map();
   let userManuallyAdjustedSliders = false;
   let draggingSlider = null;
+  let draggingCrop = null;
   let lastInternalSeekAt = 0;
 
-  let mode = 'full'; // 'full' | 'fragment'
+  let mode = 'full'; // 'full' | 'fragment' | 'screenshot'
   let startTime = 0;
   let endTime = 30;
   let videoDuration = 100;
   let isDurationLocked = false;
   let lockedDuration = 30;
   let selectedQuality = { height: 1080, audioOnly: false, container: 'mp4', label: '1080p (Full HD)' };
+  let cropRect = { x: 0, y: 0, w: 1, h: 1 };
+  let isCropEnabled = false;
+  let remoteAudioOnly = false;
+  let lastScreenshot = null;
+  let isCapturingScreenshot = false;
   let preciseCut = true;
   let isDownloading = false;
   let isPreviewingLoop = false;
@@ -1595,7 +1636,102 @@
       const inMarkers = markersEl.querySelector(`#${id}`);
       if (inMarkers) return inMarkers;
     }
+    if (cropOverlayEl) {
+      const inCrop = cropOverlayEl.querySelector(`#${id}`);
+      if (inCrop) return inCrop;
+    }
+    if (flashOverlayEl) {
+      const inFlash = flashOverlayEl.querySelector(`#${id}`);
+      if (inFlash) return inFlash;
+    }
     return document.getElementById(id);
+  }
+
+  function isCropActive(rect = cropRect) {
+    if (!rect) return false;
+    return rect.x > 0.004 || rect.y > 0.004 || rect.w < 0.996 || rect.h < 0.996;
+  }
+
+  function getActiveVideoDimensions() {
+    const v = findLocalVideo();
+    if (IS_TOP_WINDOW && shouldUseRemoteIframe(v)) {
+      const rw = Number(remoteIframeState?.videoWidth) || 0;
+      const rh = Number(remoteIframeState?.videoHeight) || 0;
+      if (rw > 0 && rh > 0) return { vw: rw, vh: rh };
+    }
+    if (v && v.videoWidth > 0 && v.videoHeight > 0) {
+      return { vw: v.videoWidth, vh: v.videoHeight };
+    }
+    const rw = Number(remoteIframeState?.videoWidth) || 0;
+    const rh = Number(remoteIframeState?.videoHeight) || 0;
+    if (rw > 0 && rh > 0) return { vw: rw, vh: rh };
+    return { vw: 1920, vh: 1080 };
+  }
+
+  function getTargetBaseResolution() {
+    const { vw, vh } = getActiveVideoDimensions();
+    const fallbackH = availableQualities.find((q) => !q.audioOnly)?.height || 1080;
+    const targetH = (!selectedQuality?.audioOnly && Number(selectedQuality?.height) > 0)
+      ? Number(selectedQuality.height)
+      : fallbackH;
+    const snapEven = (n) => Math.max(16, Math.round(n / 2) * 2);
+    if (vw >= vh) {
+      const baseH = snapEven(targetH);
+      const baseW = snapEven(baseH * (vw / Math.max(1, vh)));
+      return { baseW, baseH };
+    }
+    const baseW = snapEven(targetH);
+    const baseH = snapEven(baseW * (vh / Math.max(1, vw)));
+    return { baseW, baseH };
+  }
+
+  function getVideoImageRect(videoEl, fastScroll = false) {
+    if (!videoEl) return null;
+    const pRoot = getPlayerContainer(videoEl);
+    const visibleRect = getVisibleVideoRect(videoEl, pRoot, fastScroll);
+    if (visibleRect.width < 40 || visibleRect.height < 40) return visibleRect;
+
+    const raw = videoEl.getBoundingClientRect();
+    let imgLeft = raw.left;
+    let imgTop = raw.top;
+    let imgRight = raw.right;
+    let imgBottom = raw.bottom;
+
+    if (videoEl.videoWidth > 0 && videoEl.videoHeight > 0 && raw.width > 0 && raw.height > 0) {
+      let fit = 'contain';
+      try {
+        fit = (window.getComputedStyle(videoEl).objectFit || 'contain').toLowerCase();
+      } catch (_) {}
+
+      if (fit === 'contain' || fit === 'scale-down') {
+        const videoAspect = videoEl.videoWidth / videoEl.videoHeight;
+        const elemAspect = raw.width / raw.height;
+        if (elemAspect > videoAspect + 0.01) {
+          const renderedW = raw.height * videoAspect;
+          const padX = (raw.width - renderedW) / 2;
+          imgLeft = raw.left + padX;
+          imgRight = raw.right - padX;
+        } else if (videoAspect > elemAspect + 0.01) {
+          const renderedH = raw.width / videoAspect;
+          const padY = (raw.height - renderedH) / 2;
+          imgTop = raw.top + padY;
+          imgBottom = raw.bottom - padY;
+        }
+      }
+    }
+
+    const left = Math.max(visibleRect.left, imgLeft);
+    const top = Math.max(visibleRect.top, imgTop);
+    const right = Math.min(visibleRect.right, imgRight);
+    const bottom = Math.min(visibleRect.bottom, imgBottom);
+    return {
+      left,
+      top,
+      right,
+      bottom,
+      width: Math.max(0, right - left),
+      height: Math.max(0, bottom - top)
+    };
   }
 
   function findMatchingTopIframeRect(frameUrl) {
@@ -1825,8 +1961,16 @@
     if (videoHighlightEl && videoHighlightEl.parentElement !== root) {
       root.appendChild(videoHighlightEl);
     }
+    if (cropOverlayEl && cropOverlayEl.parentElement !== root) {
+      root.appendChild(cropOverlayEl);
+    }
+    if (flashOverlayEl && flashOverlayEl.parentElement !== root) {
+      root.appendChild(flashOverlayEl);
+    }
 
     stripPopoverIfPresent(videoHighlightEl);
+    stripPopoverIfPresent(cropOverlayEl);
+    stripPopoverIfPresent(flashOverlayEl);
     stripPopoverIfPresent(markersEl);
     stripPopoverIfPresent(dragShieldEl);
 
@@ -1852,14 +1996,14 @@
   }
 
   function ensureMarkersOnly() {
-    if (markersEl && dragShieldEl && videoHighlightEl) {
+    if (markersEl && dragShieldEl && videoHighlightEl && cropOverlayEl && flashOverlayEl) {
       ensureMountedInOverlayRoot();
       return;
     }
     const root = getActiveOverlayRoot();
     if (!root) return;
 
-    root.querySelectorAll('#vc-native-markers, #vc-drag-shield, #vc-video-highlight').forEach((el) => el.remove());
+    root.querySelectorAll('#vc-native-markers, #vc-drag-shield, #vc-video-highlight, #vc-crop-overlay, #vc-flash-overlay').forEach((el) => el.remove());
 
     dragShieldEl = document.createElement('div');
     dragShieldEl.id = 'vc-drag-shield';
@@ -1871,6 +2015,36 @@
     videoHighlightEl.id = 'vc-video-highlight';
     videoHighlightEl.className = 'vc-hidden';
     root.appendChild(videoHighlightEl);
+
+    cropOverlayEl = document.createElement('div');
+    cropOverlayEl.id = 'vc-crop-overlay';
+    cropOverlayEl.className = 'vc-hidden';
+    cropOverlayEl.innerHTML = `
+      <div class="vc-crop-mask" data-mask="top"></div>
+      <div class="vc-crop-mask" data-mask="bottom"></div>
+      <div class="vc-crop-mask" data-mask="left"></div>
+      <div class="vc-crop-mask" data-mask="right"></div>
+      <div class="vc-crop-box" id="vc-crop-box">
+        <div class="vc-crop-edge vc-crop-edge-n" data-crop-dir="n"></div>
+        <div class="vc-crop-edge vc-crop-edge-s" data-crop-dir="s"></div>
+        <div class="vc-crop-edge vc-crop-edge-w" data-crop-dir="w"></div>
+        <div class="vc-crop-edge vc-crop-edge-e" data-crop-dir="e"></div>
+        <div class="vc-crop-corner vc-crop-corner-nw" data-crop-dir="nw"></div>
+        <div class="vc-crop-corner vc-crop-corner-ne" data-crop-dir="ne"></div>
+        <div class="vc-crop-corner vc-crop-corner-sw" data-crop-dir="sw"></div>
+        <div class="vc-crop-corner vc-crop-corner-se" data-crop-dir="se"></div>
+      </div>
+    `;
+    root.appendChild(cropOverlayEl);
+
+    flashOverlayEl = document.createElement('div');
+    flashOverlayEl.id = 'vc-flash-overlay';
+    flashOverlayEl.className = 'vc-hidden';
+    flashOverlayEl.innerHTML = `
+      <div class="vc-flash-white" id="vc-flash-white"></div>
+      <div class="vc-flash-toast" id="vc-flash-toast">📸 Screenshot copied to clipboard</div>
+    `;
+    root.appendChild(flashOverlayEl);
 
     markersEl = document.createElement('div');
     markersEl.id = 'vc-native-markers';
@@ -1890,6 +2064,491 @@
     shieldElementEventsFromPage(markersEl);
 
     bindSliderDragEvents();
+    bindCropDragEvents();
+  }
+
+  function updateCropBoxDOM() {
+    if (!cropOverlayEl) return;
+    const box = cropOverlayEl.querySelector('#vc-crop-box');
+    const mTop = cropOverlayEl.querySelector('[data-mask="top"]');
+    const mBottom = cropOverlayEl.querySelector('[data-mask="bottom"]');
+    const mLeft = cropOverlayEl.querySelector('[data-mask="left"]');
+    const mRight = cropOverlayEl.querySelector('[data-mask="right"]');
+    if (!box) return;
+
+    const x = Math.max(0, Math.min(0.95, Number(cropRect.x) || 0));
+    const y = Math.max(0, Math.min(0.95, Number(cropRect.y) || 0));
+    const w = Math.max(0.05, Math.min(1 - x, Number(cropRect.w) || 1));
+    const h = Math.max(0.05, Math.min(1 - y, Number(cropRect.h) || 1));
+    cropRect = { x, y, w, h };
+
+    const active = isCropActive(cropRect);
+    box.style.left = `${x * 100}%`;
+    box.style.top = `${y * 100}%`;
+    box.style.width = `${w * 100}%`;
+    box.style.height = `${h * 100}%`;
+    box.classList.toggle('vc-crop-movable', active);
+
+    const maskOp = active ? '1' : '0';
+    if (mTop) {
+      mTop.style.left = '0%';
+      mTop.style.top = '0%';
+      mTop.style.width = '100%';
+      mTop.style.height = `${y * 100}%`;
+      mTop.style.opacity = maskOp;
+    }
+    if (mBottom) {
+      mBottom.style.left = '0%';
+      mBottom.style.top = `${(y + h) * 100}%`;
+      mBottom.style.width = '100%';
+      mBottom.style.height = `${Math.max(0, 1 - y - h) * 100}%`;
+      mBottom.style.opacity = maskOp;
+    }
+    if (mLeft) {
+      mLeft.style.left = '0%';
+      mLeft.style.top = `${y * 100}%`;
+      mLeft.style.width = `${x * 100}%`;
+      mLeft.style.height = `${h * 100}%`;
+      mLeft.style.opacity = maskOp;
+    }
+    if (mRight) {
+      mRight.style.left = `${(x + w) * 100}%`;
+      mRight.style.top = `${y * 100}%`;
+      mRight.style.width = `${Math.max(0, 1 - x - w) * 100}%`;
+      mRight.style.height = `${h * 100}%`;
+      mRight.style.opacity = maskOp;
+    }
+  }
+
+  function syncCropInputsUI() {
+    const row = byId('vc-crop-size-row');
+    const toggleBtn = byId('vc-crop-toggle-btn');
+    const inputsWrap = byId('vc-crop-inputs-wrap');
+    const inW = byId('vc-crop-width');
+    const inH = byId('vc-crop-height');
+    const resetBtn = byId('vc-crop-reset');
+
+    const showRow = Boolean(mode === 'fragment' && !selectedQuality?.audioOnly);
+    const showInputs = Boolean(showRow && isCropEnabled);
+    if (row) {
+      row.classList.toggle('vc-hidden', !showRow);
+    }
+    if (toggleBtn) {
+      toggleBtn.classList.toggle('vc-crop-on', Boolean(isCropEnabled));
+      toggleBtn.title = isCropEnabled ? 'Disable area crop frame' : 'Enable interactive area crop frame on video';
+    }
+    if (inputsWrap) {
+      inputsWrap.classList.toggle('vc-hidden', !showInputs);
+    }
+
+    const { baseW, baseH } = getTargetBaseResolution();
+    const curW = Math.max(16, Math.min(baseW, Math.round((baseW * cropRect.w) / 2) * 2));
+    const curH = Math.max(16, Math.min(baseH, Math.round((baseH * cropRect.h) / 2) * 2));
+
+    if (inW && document.activeElement !== inW) {
+      inW.max = String(baseW);
+      inW.value = String(curW);
+    }
+    if (inH && document.activeElement !== inH) {
+      inH.max = String(baseH);
+      inH.value = String(curH);
+    }
+    if (resetBtn) {
+      resetBtn.classList.toggle('vc-crop-active', isCropActive());
+    }
+  }
+
+  function resetCropRect(shouldBroadcast = true) {
+    cropRect = { x: 0, y: 0, w: 1, h: 1 };
+    updateCropBoxDOM();
+    syncCropInputsUI();
+    if (shouldBroadcast) {
+      if (!IS_TOP_WINDOW) {
+        relayToTab({ type: 'VC_CROP_MOVED_FROM_IFRAME', cropRect: { ...cropRect } });
+      } else {
+        broadcastStateToFrames();
+      }
+    }
+  }
+
+  function bindCropDragEvents() {
+    if (!cropOverlayEl || cropOverlayEl.dataset.vcCropBound) return;
+    cropOverlayEl.dataset.vcCropBound = '1';
+
+    let activePointerId = null;
+    let captureTarget = null;
+    const MIN_CROP = 0.05;
+    const EDGE_SNAP = 0.008;
+
+    const finishCropDrag = () => {
+      if (!draggingCrop) return;
+      const wasMoveTap = draggingCrop.dir === 'move' && !draggingCrop.moved;
+      draggingCrop = null;
+      if (activePointerId !== null && captureTarget) {
+        try { captureTarget.releasePointerCapture(activePointerId); } catch (_) {}
+      }
+      activePointerId = null;
+      captureTarget = null;
+      if (dragShieldEl) dragShieldEl.classList.add('vc-hidden');
+
+      if (wasMoveTap) {
+        const v = activeVideo || findLocalVideo();
+        if (v) {
+          try {
+            if (v.paused) v.play().catch(() => {});
+            else v.pause();
+          } catch (_) {}
+        }
+      }
+    };
+
+    cropOverlayEl.addEventListener('pointerdown', (e) => {
+      if (e.button !== undefined && e.button !== 0) return;
+      const handle = e.target.closest('[data-crop-dir]');
+      const box = e.target.closest('#vc-crop-box');
+      let dir = handle?.dataset?.cropDir || '';
+      if (!dir && box && box.classList.contains('vc-crop-movable')) {
+        dir = 'move';
+      }
+      if (!dir) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+
+      const overlayRect = cropOverlayEl.getBoundingClientRect();
+      if (overlayRect.width < 20 || overlayRect.height < 20) return;
+
+      draggingCrop = {
+        dir,
+        startX: e.clientX,
+        startY: e.clientY,
+        startRect: { ...cropRect },
+        overlayRect,
+        moved: false
+      };
+
+      if (dragShieldEl) dragShieldEl.classList.remove('vc-hidden');
+      captureTarget = handle || box;
+      if (e.pointerId !== undefined && captureTarget) {
+        activePointerId = e.pointerId;
+        try { captureTarget.setPointerCapture(e.pointerId); } catch (_) {}
+      }
+    }, true);
+
+    cropOverlayEl.addEventListener('click', (e) => {
+      if (e.target.closest('[data-crop-dir], #vc-crop-box.vc-crop-movable')) {
+        e.stopPropagation();
+        e.preventDefault();
+      }
+    }, true);
+
+    window.addEventListener('pointermove', (e) => {
+      if (!draggingCrop) return;
+      if (typeof e.buttons === 'number' && (e.buttons & 1) === 0) {
+        finishCropDrag();
+        return;
+      }
+      const { dir, startX, startY, startRect, overlayRect } = draggingCrop;
+      if (!draggingCrop.moved && Math.hypot(e.clientX - startX, e.clientY - startY) > 3) {
+        draggingCrop.moved = true;
+      }
+      if (!draggingCrop.moved) return;
+
+      const dx = (e.clientX - startX) / overlayRect.width;
+      const dy = (e.clientY - startY) / overlayRect.height;
+
+      let left = startRect.x;
+      let top = startRect.y;
+      let right = startRect.x + startRect.w;
+      let bottom = startRect.y + startRect.h;
+
+      if (dir === 'move') {
+        const w = startRect.w;
+        const h = startRect.h;
+        left = Math.max(0, Math.min(1 - w, startRect.x + dx));
+        top = Math.max(0, Math.min(1 - h, startRect.y + dy));
+        right = left + w;
+        bottom = top + h;
+      } else {
+        if (dir.includes('w')) {
+          left = Math.max(0, Math.min(right - MIN_CROP, startRect.x + dx));
+          if (left < EDGE_SNAP) left = 0;
+        }
+        if (dir.includes('e')) {
+          right = Math.min(1, Math.max(left + MIN_CROP, startRect.x + startRect.w + dx));
+          if (right > 1 - EDGE_SNAP) right = 1;
+        }
+        if (dir.includes('n')) {
+          top = Math.max(0, Math.min(bottom - MIN_CROP, startRect.y + dy));
+          if (top < EDGE_SNAP) top = 0;
+        }
+        if (dir.includes('s')) {
+          bottom = Math.min(1, Math.max(top + MIN_CROP, startRect.y + startRect.h + dy));
+          if (bottom > 1 - EDGE_SNAP) bottom = 1;
+        }
+      }
+
+      cropRect = {
+        x: left,
+        y: top,
+        w: Math.max(MIN_CROP, right - left),
+        h: Math.max(MIN_CROP, bottom - top)
+      };
+
+      updateCropBoxDOM();
+      syncCropInputsUI();
+
+      if (!IS_TOP_WINDOW) {
+        relayToTab({ type: 'VC_CROP_MOVED_FROM_IFRAME', cropRect: { ...cropRect } });
+      } else {
+        broadcastStateToFrames();
+      }
+    }, true);
+
+    window.addEventListener('pointerup', finishCropDrag, true);
+    window.addEventListener('pointercancel', finishCropDrag, true);
+    window.addEventListener('blur', finishCropDrag);
+  }
+
+  function triggerCameraFlash(toastText = '📸 Screenshot copied to clipboard') {
+    const localV = findLocalVideo();
+    if (IS_TOP_WINDOW && shouldUseRemoteIframe(localV)) {
+      const tr = findMatchingTopIframeRect(remoteIframeState?.frameUrl) || remoteIframeState?.topRect;
+      if (tr && tr.width >= 40 && tr.height >= 40) {
+        ensureMarkersOnly();
+        if (flashOverlayEl) positionFlashOverlay(tr, toastText);
+      } else {
+        relayToTab({ type: 'VC_IFRAME_CMD', cmd: 'flash', toastText });
+      }
+      return;
+    }
+
+    const v = activeVideo || localV;
+    ensureMarkersOnly();
+    if (!flashOverlayEl) return;
+    const rect = v ? (getVideoImageRect(v) || v.getBoundingClientRect()) : {
+      left: 0,
+      top: 0,
+      width: window.innerWidth,
+      height: window.innerHeight
+    };
+    if (!rect || rect.width < 40 || rect.height < 40) return;
+    positionFlashOverlay(rect, toastText);
+  }
+
+  function positionFlashOverlay(rect, toastText) {
+    if (!flashOverlayEl) return;
+    if (flashHideTimer) {
+      clearTimeout(flashHideTimer);
+      flashHideTimer = null;
+    }
+    ensureMountedInOverlayRoot();
+    flashOverlayEl.classList.remove('vc-hidden');
+    stripPopoverIfPresent(flashOverlayEl);
+    setBoxBoundsImportant(flashOverlayEl, rect.left, rect.top, rect.width, rect.height);
+
+    const actualRect = flashOverlayEl.getBoundingClientRect();
+    if (actualRect.width > 0 && Math.abs(actualRect.width - rect.width) > 2) {
+      const zoomScale = actualRect.width / rect.width;
+      if (zoomScale > 0.25 && zoomScale < 4 && Math.abs(zoomScale - 1) > 0.01) {
+        setBoxBoundsImportant(
+          flashOverlayEl,
+          rect.left / zoomScale,
+          rect.top / zoomScale,
+          rect.width / zoomScale,
+          rect.height / zoomScale
+        );
+      }
+    }
+
+    const whiteEl = flashOverlayEl.querySelector('#vc-flash-white');
+    const toastEl = flashOverlayEl.querySelector('#vc-flash-toast');
+    if (toastEl) {
+      toastEl.textContent = toastText || '📸 Screenshot copied to clipboard';
+      toastEl.classList.remove('vc-toast-show');
+    }
+    if (whiteEl) {
+      whiteEl.classList.remove('vc-flashing');
+    }
+    void flashOverlayEl.offsetWidth;
+    if (whiteEl) whiteEl.classList.add('vc-flashing');
+    if (toastEl) toastEl.classList.add('vc-toast-show');
+
+    flashHideTimer = setTimeout(() => {
+      flashHideTimer = null;
+      if (flashOverlayEl) flashOverlayEl.classList.add('vc-hidden');
+    }, 2000);
+  }
+
+  function captureLocalCanvasPng(videoEl, targetHeight) {
+    if (!videoEl || !videoEl.videoWidth || !videoEl.videoHeight) return null;
+    try {
+      const vw = videoEl.videoWidth;
+      const vh = videoEl.videoHeight;
+      const nativeShort = Math.min(vw, vh);
+      let outW = vw;
+      let outH = vh;
+      if (targetHeight > 0 && targetHeight < nativeShort) {
+        const scale = targetHeight / nativeShort;
+        outW = Math.max(16, Math.round((vw * scale) / 2) * 2);
+        outH = Math.max(16, Math.round((vh * scale) / 2) * 2);
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = outW;
+      canvas.height = outH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(videoEl, 0, 0, outW, outH);
+      return canvas.toDataURL('image/png');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function copyDataUrlToClipboard(dataUrl) {
+    if (!dataUrl) return false;
+    try {
+      if (navigator.clipboard && typeof window.ClipboardItem === 'function') {
+        const resp = await fetch(dataUrl);
+        const blob = await resp.blob();
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        return true;
+      }
+    } catch (_) {}
+    try {
+      const res = await chrome.runtime.sendMessage({
+        type: 'COPY_IMAGE_CLIPBOARD',
+        base64Png: dataUrl
+      });
+      return Boolean(res?.ok);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function captureScreenshotForCurrentVideo() {
+    if (isCapturingScreenshot) return lastScreenshot;
+    const progBox = byId('vc-progress-box');
+    const progFill = byId('vc-progress-fill');
+    const progStatus = byId('vc-progress-status');
+    const revealBtn = byId('vc-reveal-btn');
+    const cancelBtn = byId('vc-cancel-btn');
+    const progActions = byId('vc-progress-actions');
+
+    if (!hasActiveVideoOnPage()) {
+      progBox?.classList.remove('vc-hidden');
+      if (progFill) progFill.style.width = '0%';
+      if (progStatus) progStatus.textContent = '❌ No active video found on this page';
+      return null;
+    }
+
+    if (selectedQuality?.audioOnly) {
+      const firstVid = availableQualities.find((q) => !q.audioOnly);
+      if (firstVid) selectedQuality = firstVid;
+      renderQualities(true);
+      updateDownloadButtonLabel();
+    }
+
+    isCapturingScreenshot = true;
+    const v = findLocalVideo();
+    const useRemote = shouldUseRemoteIframe(v);
+    const targetH = Number(selectedQuality?.height) || 1080;
+    const curTime = getCurrentPlayerTime();
+    const videoKey = getVideoIdentityKey(v, useRemote);
+    const nativeShort = (!useRemote && v && v.videoWidth > 0 && v.videoHeight > 0)
+      ? Math.min(v.videoWidth, v.videoHeight)
+      : 0;
+
+    revealBtn?.classList.add('vc-hidden');
+    cancelBtn?.classList.add('vc-hidden');
+    progActions?.classList.add('vc-hidden');
+
+    try {
+      // Fast instant 0ms path via <canvas> when local <video> already plays at >= selected quality
+      if (!useRemote && v && nativeShort > 0 && targetH <= nativeShort + 2) {
+        const dataUrl = captureLocalCanvasPng(v, targetH);
+        if (dataUrl) {
+          const copied = await copyDataUrlToClipboard(dataUrl);
+          triggerCameraFlash(copied ? '📸 Screenshot copied to clipboard' : '📸 Screenshot captured');
+          lastScreenshot = {
+            base64Png: dataUrl,
+            cachedFilePath: '',
+            height: targetH,
+            time: curTime,
+            videoKey
+          };
+          progBox?.classList.remove('vc-hidden');
+          if (progFill) progFill.style.width = '100%';
+          if (progStatus) {
+            progStatus.textContent = copied
+              ? `✅ Screenshot (${targetH}p) copied to clipboard`
+              : `✅ Screenshot (${targetH}p) ready — click Download to save`;
+          }
+          return lastScreenshot;
+        }
+      }
+
+      // High-quality / CORS-protected / remote-iframe path via native helper (yt-dlp + ffmpeg)
+      progBox?.classList.remove('vc-hidden');
+      if (progFill) progFill.style.width = '35%';
+      if (progStatus) progStatus.textContent = `⏳ Capturing ${targetH}p screenshot...`;
+
+      const res = await chrome.runtime.sendMessage({
+        type: 'CAPTURE_SCREENSHOT',
+        url: getCleanVideoUrl(),
+        videoSrc: selectedQuality?.streamUrl || getDirectVideoSrc(v) || remoteIframeState?.videoSrc || '',
+        extraStreams: collectAllKnownStreams(),
+        userAgent: navigator.userAgent,
+        height: targetH,
+        currentTime: curTime,
+        title: getVideoTitle()
+      });
+
+      if (res?.ok && res.cachedFilePath) {
+        triggerCameraFlash('📸 Screenshot copied to clipboard');
+        lastScreenshot = {
+          base64Png: '',
+          cachedFilePath: res.cachedFilePath,
+          height: targetH,
+          time: curTime,
+          videoKey
+        };
+        if (progFill) progFill.style.width = '100%';
+        if (progStatus) progStatus.textContent = `✅ Screenshot (${targetH}p) copied to clipboard`;
+        return lastScreenshot;
+      }
+
+      // Emergency local canvas fallback if backend failed (e.g. offline/network timeout)
+      if (!useRemote && v && nativeShort > 0) {
+        const fallbackUrl = captureLocalCanvasPng(v, nativeShort);
+        if (fallbackUrl) {
+          const copied = await copyDataUrlToClipboard(fallbackUrl);
+          triggerCameraFlash(copied ? '📸 Screenshot copied to clipboard' : '📸 Screenshot captured');
+          lastScreenshot = {
+            base64Png: fallbackUrl,
+            cachedFilePath: '',
+            height: nativeShort,
+            time: curTime,
+            videoKey
+          };
+          if (progFill) progFill.style.width = '100%';
+          if (progStatus) progStatus.textContent = `✅ Screenshot (${nativeShort}p) copied to clipboard`;
+          return lastScreenshot;
+        }
+      }
+
+      throw new Error(res?.error || 'Failed to capture screenshot');
+    } catch (err) {
+      lastDownloadError = err?.message || 'Failed to capture screenshot';
+      progBox?.classList.remove('vc-hidden');
+      if (progFill) progFill.style.width = '0%';
+      if (progStatus) progStatus.textContent = `❌ Error: ${lastDownloadError}`;
+      byId('vc-post-download-wrap')?.classList.remove('vc-hidden');
+      return null;
+    } finally {
+      isCapturingScreenshot = false;
+    }
   }
 
   function bindSliderDragEvents() {
@@ -2133,7 +2792,7 @@
         /\/clips?(?:\/|$)/i.test(href) ||
         (v.videoHeight > 0 && v.videoWidth > 0 && v.videoHeight > v.videoWidth);
       let anc = v.parentElement || (v.getRootNode && v.getRootNode().host) || null;
-      for (let d = 0; d < 12 && anc && anc !== document.body; d++) {
+      for (let d = 0; d < 20 && anc && anc !== document.body; d++) {
         if (anc.tagName === 'SHREDDIT-POST') {
           const postPermalink = anc.getAttribute('permalink') || anc.getAttribute('content-href') || '';
           if (postPermalink) {
@@ -2157,9 +2816,15 @@
             // Never pick a horizontal source "/video-..." link ("Полное видео") when viewing a vertical VK Clip!
             continue;
           }
+          if (/facebook\.com\/watch\/?\?[^#]*\bv=\d+/i.test(rawHref)) {
+            const vm = rawHref.match(/[?&]v=(\d+)/i);
+            if (vm && vm[1]) return `https://www.facebook.com/watch/?v=${vm[1]}`;
+          }
           if (
             /tiktok\.com\/@[^/]+\/(?:video|photo)\/\d+/i.test(rawHref) ||
             /instagram\.com\/(?:[^/]+\/)?(?:reel|reels|p)\/[A-Za-z0-9_-]+/i.test(rawHref) ||
+            /facebook\.com\/(?:reel\/\d+|[^/]+\/videos\/\d+|share\/[rv]\/[^/?#]+)/i.test(rawHref) ||
+            /fb\.watch\/[A-Za-z0-9_-]+/i.test(rawHref) ||
             /threads\.(?:net|com)\/(?:@[^/]+\/post|t)\/[A-Za-z0-9_-]+/i.test(rawHref) ||
             /(?:x|twitter)\.com\/[^/]+\/status\/\d+/i.test(rawHref) ||
             isVkLink
@@ -2857,11 +3522,19 @@
     return false;
   }
 
+  function setRefreshFormatsBtnState(state, titleText) {
+    const btn = byId('vc-fetch-formats-btn');
+    if (!btn) return;
+    btn.classList.toggle('vc-spinning', state === 'loading');
+    btn.classList.toggle('vc-done', state === 'done');
+    btn.disabled = (state === 'loading');
+    btn.title = titleText || 'Refresh Qualities';
+  }
+
   // Automatically check available qualities on the site (with instant fast-path for direct .mp4/.webm files like on 2ch.su!)
   async function fetchFormatsForCurrentVideo(forceRefresh = false) {
     if (!isContextValid()) return;
     if (!forceRefresh && !hasActiveVideoOnPage()) return;
-    const fetchBtn = byId('vc-fetch-formats-btn');
     const v = findLocalVideo();
     const useRemote = shouldUseRemoteIframe(v);
     const directSrc = (!useRemote && v) ? getDirectVideoSrc(v) : (remoteIframeState?.videoSrc || '');
@@ -2881,7 +3554,7 @@
       selectedQuality = prevSelected || availableQualities[0];
       renderQualities();
       updateDownloadButtonLabel();
-      if (fetchBtn) fetchBtn.textContent = '✅ Qualities detected';
+      setRefreshFormatsBtnState('done', 'Qualities detected');
       lastAutoFormatsKey = cacheKey;
       return;
     }
@@ -2897,7 +3570,7 @@
       selectedQuality = availableQualities[0];
       renderQualities();
       updateDownloadButtonLabel();
-      if (fetchBtn) fetchBtn.textContent = '✅ Quality detected';
+      setRefreshFormatsBtnState('done', 'Quality detected');
       lastAutoFormatsKey = cacheKey;
       return;
     }
@@ -2929,7 +3602,7 @@
       applyQualityObjectsList(ytDomQuals, null);
     } else if (ttDomQuals && ttDomQuals.length > 0) {
       applyQualityObjectsList(ttDomQuals, cacheKey);
-      if (fetchBtn) fetchBtn.textContent = '✅ Qualities detected';
+      setRefreshFormatsBtnState('done', 'Qualities detected');
       lastAutoFormatsKey = cacheKey;
       if (!forceRefresh) return;
     }
@@ -2938,10 +3611,7 @@
     isFetchingFormats = true;
     lastAutoFormatsKey = cacheKey;
 
-    if (fetchBtn) {
-      fetchBtn.textContent = (ytDomQuals || ttDomQuals) ? '✅ Qualities detected' : '⏳ Detecting qualities...';
-      fetchBtn.disabled = true;
-    }
+    setRefreshFormatsBtnState('loading', 'Detecting qualities...');
 
     try {
       const res = await chrome.runtime.sendMessage({
@@ -2997,14 +3667,14 @@
         }
         const mergedList = Array.from(mergedMap.values()).sort((a, b) => b.height - a.height);
         applyQualityObjectsList(mergedList, cacheKey);
-        if (fetchBtn) fetchBtn.textContent = '✅ Qualities detected';
+        setRefreshFormatsBtnState('done', 'Qualities detected');
       } else {
         const fallbackDom = getYouTubePlayerDomQualities() || ((!useRemote && v) ? getTikTokPlayerDomQualities(v) : null);
         if (fallbackDom && fallbackDom.length > 0) {
           applyQualityObjectsList(fallbackDom, cacheKey);
-          if (fetchBtn) fetchBtn.textContent = '✅ Qualities detected';
+          setRefreshFormatsBtnState('done', 'Qualities detected');
         } else {
-          if (fetchBtn) fetchBtn.textContent = '🔄 Refresh Qualities';
+          setRefreshFormatsBtnState('idle', 'Refresh Qualities');
           if (forceRefresh) {
             lastDownloadError = res?.error || 'Could not detect video qualities on this page';
             byId('vc-post-download-wrap')?.classList.remove('vc-hidden');
@@ -3012,21 +3682,18 @@
         }
       }
     } catch (err) {
-      if (fetchBtn) fetchBtn.textContent = '🔄 Refresh Qualities';
+      setRefreshFormatsBtnState('idle', 'Refresh Qualities');
       if (forceRefresh) {
         lastDownloadError = err?.message || 'Error refreshing qualities';
         byId('vc-post-download-wrap')?.classList.remove('vc-hidden');
       }
     } finally {
       isFetchingFormats = false;
-      if (fetchBtn) {
-        fetchBtn.disabled = false;
-        setTimeout(() => {
-          if (fetchBtn && !isFetchingFormats) {
-            fetchBtn.textContent = '🔄 Refresh Qualities';
-          }
-        }, 2500);
-      }
+      setTimeout(() => {
+        if (!isFetchingFormats) {
+          setRefreshFormatsBtnState('idle', 'Refresh Qualities');
+        }
+      }, 2200);
     }
   }
 
@@ -3052,71 +3719,74 @@
           <span>HellDownloader</span>
         </div>
         <div class="vc-header-actions">
+          <button type="button" class="vc-icon-btn" id="vc-settings-btn" title="Settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+          </button>
           <button type="button" class="vc-close-btn" id="vc-close-btn" title="Close">
             <svg viewBox="0 0 12 12" fill="none" aria-hidden="true">
               <path d="M2 2L10 10M10 2L2 10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
             </svg>
           </button>
+          <div class="vc-settings-popover vc-hidden" id="vc-settings-popover">
+            <div class="vc-pop-row">
+              <span class="vc-pop-label">Hotkey</span>
+              <button type="button" class="vc-hotkey-btn" id="vc-hotkey-btn" title="Click to assign a custom shortcut key"></button>
+            </div>
+            <div class="vc-pop-row">
+              <span class="vc-pop-label">Auto-update</span>
+              <button type="button" class="vc-autoupdate-btn vc-au-on" id="vc-autoupdate-btn" title="Toggle automatic updates from GitHub">
+                <span class="vc-au-box" id="vc-au-box">✓</span>
+                <span class="vc-au-label" id="vc-au-label">On</span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
       <div class="vc-body">
-        <div class="vc-mode-tabs">
-          <button type="button" class="vc-mode-tab ${mode === 'full' ? 'vc-active' : ''}" data-mode="full">🎬 Full Video</button>
-          <button type="button" class="vc-mode-tab ${mode === 'fragment' ? 'vc-active' : ''}" data-mode="fragment">✂️ Cut Fragment</button>
+        <div class="vc-mode-row">
+          <div class="vc-mode-tabs">
+            <button type="button" class="vc-mode-tab ${mode === 'full' ? 'vc-active' : ''}" data-mode="full">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <rect x="2" y="4" width="20" height="16" rx="3"/>
+                <path d="M10 9l5 3-5 3V9z" fill="currentColor" stroke="none"/>
+              </svg>
+              <span>Full</span>
+            </button>
+            <button type="button" class="vc-mode-tab ${mode === 'fragment' ? 'vc-active' : ''}" data-mode="fragment">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="6" cy="6" r="3"/>
+                <circle cx="6" cy="18" r="3"/>
+                <path d="M20 4L8.12 15.88M14.47 14.48L20 20M8.12 8.12L12 12"/>
+              </svg>
+              <span>Fragment</span>
+            </button>
+          </div>
+          <button type="button" class="vc-mode-tab vc-shot-btn ${mode === 'screenshot' ? 'vc-active' : ''}" data-mode="screenshot" title="Take a screenshot of current frame">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+              <circle cx="12" cy="13" r="4"/>
+            </svg>
+            <span>Shot</span>
+          </button>
         </div>
 
-        <div class="vc-advanced-top ${isAdvancedView ? '' : 'vc-hidden'}" id="vc-advanced-top">
-          <div class="vc-video-title vc-no-video" id="vc-video-title">Видео не найдено</div>
-
-          <div class="vc-fragment-box ${mode === 'fragment' ? 'vc-expanded' : ''}" id="vc-fragment-box">
-            <div class="vc-frag-summary ${mode === 'full' ? 'vc-full-mode' : ''}" id="vc-frag-summary">
-              <span class="vc-duration-text ${mode === 'fragment' ? 'vc-hidden' : ''}" id="vc-frag-duration">Duration: 00:30:00</span>
-              <div class="vc-duration-edit-wrap ${mode !== 'fragment' ? 'vc-hidden' : ''}" id="vc-duration-edit-wrap">
-                <span class="vc-duration-label">Duration:</span>
-                <input type="text" class="vc-time-input vc-duration-input" id="vc-input-duration" value="00:30:00" title="Enter fragment duration" />
-                <button type="button" class="vc-mini-btn vc-lock-btn ${isDurationLocked ? 'vc-locked' : ''}" id="vc-lock-duration-btn" title="Lock fragment duration (moving one slider moves both)">${isDurationLocked ? '🔒' : '🔓'}</button>
-              </div>
-              <button type="button" class="vc-preview-btn ${mode !== 'fragment' ? 'vc-hidden' : ''}" id="vc-preview-btn">▶ Preview Clip</button>
-            </div>
-
-            <div class="vc-time-collapse ${mode === 'fragment' ? 'vc-open' : ''}" id="vc-time-collapse">
-              <div class="vc-time-rows-wrap" id="vc-time-rows-wrap">
-                <div class="vc-time-row">
-                  <span class="vc-time-label"><span class="vc-dot-green"></span>Start</span>
-                  <input type="text" class="vc-time-input" id="vc-input-start" value="00:00:00" />
-                  <div class="vc-step-group">
-                    <button type="button" class="vc-mini-btn" data-step="start:-1s" title="Step back 1 second">◀ 1s</button>
-                    <button type="button" class="vc-mini-btn" data-step="start:-1f" title="Step back 1 frame">◀ 1f</button>
-                    <button type="button" class="vc-mini-btn" data-step="start:+1f" title="Step forward 1 frame">1f ▶</button>
-                    <button type="button" class="vc-mini-btn" data-step="start:+1s" title="Step forward 1 second">1s ▶</button>
-                    <button type="button" class="vc-mini-btn vc-pin-btn" id="vc-set-start-now" title="Set Start to current player frame">📍</button>
-                  </div>
-                </div>
-
-                <div class="vc-time-row">
-                  <span class="vc-time-label"><span class="vc-dot-red"></span>End</span>
-                  <input type="text" class="vc-time-input" id="vc-input-end" value="00:30:00" />
-                  <div class="vc-step-group">
-                    <button type="button" class="vc-mini-btn" data-step="end:-1s" title="Step back 1 second">◀ 1s</button>
-                    <button type="button" class="vc-mini-btn" data-step="end:-1f" title="Step back 1 frame">◀ 1f</button>
-                    <button type="button" class="vc-mini-btn" data-step="end:+1f" title="Step forward 1 frame">1f ▶</button>
-                    <button type="button" class="vc-mini-btn" data-step="end:+1s" title="Step forward 1 second">1s ▶</button>
-                    <button type="button" class="vc-mini-btn vc-pin-btn" id="vc-set-end-now" title="Set End to current player frame">📍</button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="vc-section-header" id="vc-section-header">
-            <span>Available Qualities</span>
-            <button type="button" class="vc-refresh-formats-btn" id="vc-fetch-formats-btn">🔄 Refresh Qualities</button>
-          </div>
+        <div class="vc-video-info-top ${isAdvancedView ? '' : 'vc-hidden'}" id="vc-video-info-top">
+          <div class="vc-video-title vc-no-video" id="vc-video-title">No video found</div>
+          <span class="vc-duration-text ${mode === 'fragment' ? 'vc-hidden' : ''}" id="vc-frag-duration">Duration: 00:30:00</span>
         </div>
 
         <div class="vc-quality-grid" id="vc-quality-grid"></div>
 
-        <button type="button" class="vc-download-btn" id="vc-download-btn">⬇ Download (1080 MP4)</button>
+        <button type="button" class="vc-download-btn" id="vc-download-btn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v12m0 0l-5-5m5 5l5-5"/>
+            <path d="M4 19h16"/>
+          </svg>
+          <span id="vc-download-btn-text">Download (1080 MP4)</span>
+        </button>
 
         <div class="vc-progress-box vc-hidden" id="vc-progress-box">
           <div class="vc-progress-bar-bg">
@@ -3131,22 +3801,96 @@
           </div>
         </div>
 
+        <div class="vc-advanced-top ${isAdvancedView && mode === 'fragment' ? '' : 'vc-hidden'}" id="vc-advanced-top">
+          <div class="vc-fragment-box ${mode === 'fragment' ? 'vc-expanded' : ''}" id="vc-fragment-box">
+            <div class="vc-frag-summary ${mode !== 'fragment' ? 'vc-full-mode' : ''}" id="vc-frag-summary">
+              <div class="vc-duration-edit-wrap ${mode !== 'fragment' ? 'vc-hidden' : ''}" id="vc-duration-edit-wrap">
+                <span class="vc-duration-label">Duration</span>
+                <input type="text" class="vc-time-input vc-duration-input" id="vc-input-duration" value="00:30:00" title="Fragment duration" />
+                <button type="button" class="vc-lock-btn ${isDurationLocked ? 'vc-locked' : ''}" id="vc-lock-duration-btn" title="Lock fragment duration (moving one slider moves both)"></button>
+              </div>
+              <button type="button" class="vc-preview-btn ${mode !== 'fragment' ? 'vc-hidden' : ''}" id="vc-preview-btn">▶ Play</button>
+            </div>
+
+            <div class="vc-time-collapse ${mode === 'fragment' ? 'vc-open' : ''}" id="vc-time-collapse">
+              <div class="vc-time-rows-wrap" id="vc-time-rows-wrap">
+                <div class="vc-time-row">
+                  <span class="vc-time-label"><span class="vc-dot-green"></span>Start</span>
+                  <div class="vc-time-controls">
+                    <button type="button" class="vc-step-btn" data-step="start:-1f" title="Step back 1 frame">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+                    </button>
+                    <input type="text" class="vc-time-input" id="vc-input-start" value="00:00:00" />
+                    <button type="button" class="vc-step-btn" data-step="start:+1f" title="Step forward 1 frame">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+                    </button>
+                    <button type="button" class="vc-pin-btn" id="vc-set-start-now" title="Set Start to current player frame">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <circle cx="12" cy="12" r="3"/>
+                        <path d="M12 2v4m0 12v4M2 12h4m12 0h4"/>
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="vc-time-row">
+                  <span class="vc-time-label"><span class="vc-dot-red"></span>End</span>
+                  <div class="vc-time-controls">
+                    <button type="button" class="vc-step-btn" data-step="end:-1f" title="Step back 1 frame">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+                    </button>
+                    <input type="text" class="vc-time-input" id="vc-input-end" value="00:30:00" />
+                    <button type="button" class="vc-step-btn" data-step="end:+1f" title="Step forward 1 frame">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+                    </button>
+                    <button type="button" class="vc-pin-btn" id="vc-set-end-now" title="Set End to current player frame">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <circle cx="12" cy="12" r="3"/>
+                        <path d="M12 2v4m0 12v4M2 12h4m12 0h4"/>
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="vc-crop-size-row vc-hidden" id="vc-crop-size-row">
+            <button type="button" class="vc-crop-toggle-btn" id="vc-crop-toggle-btn" title="Enable interactive area crop frame on video">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 2v14a2 2 0 0 0 2 2h14"/>
+                <path d="M18 22V8a2 2 0 0 0-2-2H2"/>
+              </svg>
+              <span>Crop</span>
+            </button>
+            <div class="vc-crop-inputs-wrap vc-hidden" id="vc-crop-inputs-wrap">
+              <span class="vc-crop-dim-group">
+                <span class="vc-crop-dim-tag">W</span>
+                <input type="number" class="vc-crop-input" id="vc-crop-width" min="16" step="2" value="1920" title="Crop width in pixels" />
+              </span>
+              <span class="vc-crop-x">×</span>
+              <span class="vc-crop-dim-group">
+                <span class="vc-crop-dim-tag">H</span>
+                <input type="number" class="vc-crop-input" id="vc-crop-height" min="16" step="2" value="1080" title="Crop height in pixels" />
+              </span>
+              <span class="vc-crop-px">px</span>
+              <button type="button" class="vc-crop-reset-btn" id="vc-crop-reset" title="Reset crop to full frame">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+                  <path d="M3 3v5h5"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
         <div class="vc-bottom-bar" id="vc-bottom-bar">
           <button type="button" class="vc-advanced-toggle-btn ${isAdvancedView ? 'vc-open' : ''}" id="vc-advanced-toggle-btn" aria-expanded="${isAdvancedView ? 'true' : 'false'}">
             <svg class="vc-adv-tri" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">
               <path d="M2.5 1.5L8 5L2.5 8.5V1.5Z"/>
             </svg>
-            <span>Advanced View</span>
+            <span id="vc-advanced-toggle-label">${isAdvancedView ? 'Hide options' : 'More options'}</span>
           </button>
-
-          <div class="vc-settings-bar ${isAdvancedView ? '' : 'vc-hidden'}" id="vc-settings-bar">
-            <span class="vc-settings-gear" aria-hidden="true" title="Settings">⚙️</span>
-            <button type="button" class="vc-hotkey-btn" id="vc-hotkey-btn" title="Click to assign a custom shortcut key"></button>
-            <button type="button" class="vc-autoupdate-btn vc-au-on" id="vc-autoupdate-btn" title="Toggle automatic updates from GitHub">
-              <span class="vc-au-box" id="vc-au-box">✓</span>
-              <span class="vc-au-label">Auto-update</span>
-            </button>
-          </div>
         </div>
 
         <div class="vc-post-download-wrap vc-hidden" id="vc-post-download-wrap">
@@ -3184,10 +3928,12 @@
   function updateAutoUpdateUI() {
     const btn = byId('vc-autoupdate-btn');
     const box = byId('vc-au-box');
+    const lbl = byId('vc-au-label');
     if (!btn || !box) return;
     btn.classList.toggle('vc-au-on', autoUpdateEnabled);
     btn.classList.toggle('vc-au-off', !autoUpdateEnabled);
     box.textContent = autoUpdateEnabled ? '✓' : '';
+    if (lbl) lbl.textContent = autoUpdateEnabled ? 'On' : 'Off';
   }
 
   function getHotkeyLabel(hk) {
@@ -3210,16 +3956,48 @@
   }
 
   let lastRenderedQualitiesSig = '';
+  let refreshFormatsBtnEl = null;
+
+  function ensureRefreshFormatsButton() {
+    if (!refreshFormatsBtnEl) {
+      refreshFormatsBtnEl = document.createElement('button');
+      refreshFormatsBtnEl.type = 'button';
+      refreshFormatsBtnEl.className = 'vc-refresh-formats-btn';
+      refreshFormatsBtnEl.id = 'vc-fetch-formats-btn';
+      refreshFormatsBtnEl.title = 'Refresh Qualities';
+      refreshFormatsBtnEl.innerHTML = `
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+          <path d="M21 3v6h-6"/>
+        </svg>
+      `;
+      refreshFormatsBtnEl.addEventListener('click', () => {
+        fetchFormatsForCurrentVideo(true);
+      });
+    }
+    return refreshFormatsBtnEl;
+  }
 
   function renderQualities(forceRender = false) {
     const grid = byId('vc-quality-grid');
     if (!grid) return;
 
+    const isShotMode = mode === 'screenshot';
+    if (isShotMode && selectedQuality?.audioOnly) {
+      const firstVid = availableQualities.find((q) => !q.audioOnly);
+      if (firstVid) selectedQuality = firstVid;
+    }
+
+    const visibleQualities = isShotMode
+      ? availableQualities.filter((q) => !q.audioOnly)
+      : availableQualities;
+
     const sig = JSON.stringify({
       adv: isAdvancedView,
+      shot: isShotMode,
       selH: selectedQuality?.height || 0,
       selAud: Boolean(selectedQuality?.audioOnly),
-      list: availableQualities.map((q) => ({
+      list: visibleQualities.map((q) => ({
         h: q.height,
         aud: Boolean(q.audioOnly),
         c: q.container || '',
@@ -3232,26 +4010,19 @@
     lastRenderedQualitiesSig = sig;
     grid.innerHTML = '';
 
-    for (const q of availableQualities) {
+    for (const q of visibleQualities) {
       const item = document.createElement('button');
       item.type = 'button';
       const isSelected = (q.audioOnly && selectedQuality.audioOnly) ||
         (!q.audioOnly && !selectedQuality.audioOnly && q.height === selectedQuality.height);
       const isAudio = Boolean(q.audioOnly);
-      item.className = `vc-quality-item${isAudio ? ' vc-q-audio' : ''}${isSelected ? ' vc-selected' : ''}`;
+      item.className = `vc-quality-item${isSelected ? ' vc-selected' : ''}`;
 
       const numLabel = isAudio
         ? 'MP3'
-        : String(q.height);
+        : `${q.height}p`;
       item.title = q.label || numLabel;
-
-      if (isAdvancedView && !isAudio) {
-        const ext = (q.container || (q.height <= 1080 ? 'mp4' : 'mkv')).toLowerCase();
-        const badgeClass = ext === 'mp4' ? 'vc-badge-mp4' : 'vc-badge-mkv';
-        item.innerHTML = `<span class="vc-q-name">${numLabel}</span><span class="vc-q-badge ${badgeClass}">${ext}</span>`;
-      } else {
-        item.innerHTML = `<span class="vc-q-name">${numLabel}</span>`;
-      }
+      item.innerHTML = `<span class="vc-q-name">${numLabel}</span>`;
 
       item.addEventListener('click', () => {
         selectedQuality = q;
@@ -3260,22 +4031,33 @@
         }
         renderQualities(true);
         syncSlidersUI();
+        syncCropInputsUI();
         updateDownloadButtonLabel();
+        mountMarkersOnProgressBar();
+        broadcastStateToFrames();
       });
 
       grid.appendChild(item);
     }
+
+    // Place Refresh Qualities button immediately after the qualities with identical cell size
+    grid.appendChild(ensureRefreshFormatsButton());
   }
 
   function updateDownloadButtonLabel() {
-    const btn = byId('vc-download-btn');
-    if (!btn) return;
-    if (selectedQuality?.audioOnly) {
-      btn.textContent = '⬇ Download (MP3)';
+    const lbl = byId('vc-download-btn-text') || byId('vc-download-btn');
+    if (!lbl) return;
+    if (mode === 'screenshot') {
+      const h = (!selectedQuality?.audioOnly && selectedQuality?.height)
+        ? selectedQuality.height
+        : (availableQualities.find((q) => !q.audioOnly)?.height || 1080);
+      lbl.textContent = `Download (${h} PNG)`;
+    } else if (selectedQuality?.audioOnly) {
+      lbl.textContent = 'Download (MP3)';
     } else {
       const h = selectedQuality?.height || 1080;
       const ext = (selectedQuality?.container || (h <= 1080 ? 'mp4' : 'mkv')).toUpperCase();
-      btn.textContent = `⬇ Download (${h} ${ext})`;
+      lbl.textContent = `Download (${h} ${ext})`;
     }
   }
 
@@ -3314,17 +4096,22 @@
       inputDur.value = formatTime(fragLen);
     }
     if (lockBtn) {
-      lockBtn.textContent = isDurationLocked ? '🔒' : '🔓';
+      lockBtn.innerHTML = isDurationLocked
+        ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>'
+        : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>';
       lockBtn.classList.toggle('vc-locked', isDurationLocked);
     }
     if (fragDur) {
-      const displayDur = mode === 'full' ? videoDuration : fragLen;
-      fragDur.textContent = `Duration: ${formatTime(displayDur)}`;
+      const displayDur = mode === 'fragment' ? fragLen : videoDuration;
+      fragDur.textContent = mode === 'screenshot'
+        ? `Frame: ${formatTime(getCurrentPlayerTime())}`
+        : `Duration: ${formatTime(displayDur)}`;
       fragDur.classList.toggle('vc-hidden', mode === 'fragment');
     }
     if (durEditWrap) {
       durEditWrap.classList.toggle('vc-hidden', mode !== 'fragment');
     }
+    syncCropInputsUI();
     const titleEl = byId('vc-video-title');
     if (titleEl) {
       if (hasActiveVideoOnPage()) {
@@ -3333,8 +4120,8 @@
         titleEl.title = t;
         titleEl.classList.remove('vc-no-video');
       } else {
-        titleEl.textContent = 'Видео не найдено';
-        titleEl.title = 'Видео не найдено';
+        titleEl.textContent = 'No video found';
+        titleEl.title = 'No video found';
         titleEl.classList.add('vc-no-video');
       }
     }
@@ -3347,6 +4134,7 @@
     if (!isOpen && !remoteOpen) {
       if (markersEl) markersEl.classList.add('vc-hidden');
       if (videoHighlightEl) videoHighlightEl.classList.add('vc-hidden');
+      if (cropOverlayEl) cropOverlayEl.classList.add('vc-hidden');
       return;
     }
 
@@ -3359,7 +4147,8 @@
     if (IS_TOP_WINDOW && shouldUseRemoteIframe(v)) {
       activeVideo = null;
       if (markersEl) markersEl.classList.add('vc-hidden');
-      if (mode === 'full' && videoHighlightEl && !fsEl && remoteIframeState?.topRect) {
+      if (cropOverlayEl) cropOverlayEl.classList.add('vc-hidden');
+      if ((mode === 'full' || mode === 'screenshot') && videoHighlightEl && !fsEl && remoteIframeState?.topRect) {
         const tr = findMatchingTopIframeRect(remoteIframeState.frameUrl) || remoteIframeState.topRect;
         if (tr && tr.width >= 130 && tr.height >= 100 && tr.bottom >= 40 && tr.top <= window.innerHeight - 40) {
           videoHighlightEl.classList.remove('vc-hidden');
@@ -3374,8 +4163,9 @@
 
     activeVideo = v;
 
-    if (mode === 'full') {
+    if (mode === 'full' || mode === 'screenshot') {
       if (markersEl) markersEl.classList.add('vc-hidden');
+      if (cropOverlayEl) cropOverlayEl.classList.add('vc-hidden');
       if (v && videoHighlightEl && !fsEl) {
         const pRoot = getPlayerContainer(v);
         const vRect = getVisibleVideoRect(v, pRoot, fastScroll);
@@ -3407,6 +4197,39 @@
     }
 
     if (videoHighlightEl) videoHighlightEl.classList.add('vc-hidden');
+
+    // Position the interactive red crop frame over the active video image in Cut Fragment mode (only when Crop Area button is enabled)
+    const isAudioForCrop = IS_TOP_WINDOW ? Boolean(selectedQuality?.audioOnly) : Boolean(remoteAudioOnly);
+    if (cropOverlayEl) {
+      if (v && isCropEnabled && !isAudioForCrop) {
+        const imgRect = getVideoImageRect(v, fastScroll);
+        if (imgRect && imgRect.width >= 80 && imgRect.height >= 50 && imgRect.bottom >= 40 && imgRect.top <= window.innerHeight - 40) {
+          cropOverlayEl.classList.remove('vc-hidden');
+          stripPopoverIfPresent(cropOverlayEl);
+          setBoxBoundsImportant(cropOverlayEl, imgRect.left, imgRect.top, imgRect.width, imgRect.height);
+
+          const actualCRect = cropOverlayEl.getBoundingClientRect();
+          if (actualCRect.width > 0 && Math.abs(actualCRect.width - imgRect.width) > 2) {
+            const zoomScale = actualCRect.width / imgRect.width;
+            if (zoomScale > 0.25 && zoomScale < 4 && Math.abs(zoomScale - 1) > 0.01) {
+              setBoxBoundsImportant(
+                cropOverlayEl,
+                imgRect.left / zoomScale,
+                imgRect.top / zoomScale,
+                imgRect.width / zoomScale,
+                imgRect.height / zoomScale
+              );
+            }
+          }
+          updateCropBoxDOM();
+        } else {
+          cropOverlayEl.classList.add('vc-hidden');
+        }
+      } else {
+        cropOverlayEl.classList.add('vc-hidden');
+      }
+    }
+
     if (!markersEl) return;
 
     markersEl.classList.add('vc-fallback-fixed');
@@ -3483,7 +4306,7 @@
         v.pause();
         isPreviewingLoop = false;
         const prevBtn = byId('vc-preview-btn');
-        if (prevBtn) prevBtn.textContent = '▶ Preview Clip';
+        if (prevBtn) prevBtn.textContent = '▶ Play';
       }
       return;
     }
@@ -3506,7 +4329,10 @@
       endTime,
       videoDuration,
       isDurationLocked,
-      lockedDuration
+      lockedDuration,
+      cropRect: { ...cropRect },
+      isCropEnabled: Boolean(isCropEnabled),
+      audioOnly: Boolean(selectedQuality?.audioOnly)
     });
   }
 
@@ -3527,8 +4353,8 @@
         titleEl.title = t;
         titleEl.classList.remove('vc-no-video');
       } else {
-        titleEl.textContent = 'Видео не найдено';
-        titleEl.title = 'Видео не найдено';
+        titleEl.textContent = 'No video found';
+        titleEl.title = 'No video found';
         titleEl.classList.add('vc-no-video');
       }
     }
@@ -3551,6 +4377,12 @@
 
     const currentVideoIdentity = getVideoIdentityKey(v, useRemote);
     const isNewVideo = (currentVideoIdentity !== lastVideoKey);
+
+    if (isNewVideo) {
+      cropRect = { x: 0, y: 0, w: 1, h: 1 };
+      isCropEnabled = false;
+      lastScreenshot = null;
+    }
 
     if (detectedDur > 0 && !isAdNow) {
       if (isNewVideo || videoDuration === 100) {
@@ -3599,6 +4431,23 @@
       toggleUI(false);
     });
 
+    const settingsBtn = byId('vc-settings-btn');
+    const settingsPop = byId('vc-settings-popover');
+    settingsBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!settingsPop) return;
+      const willOpen = settingsPop.classList.contains('vc-hidden');
+      settingsPop.classList.toggle('vc-hidden', !willOpen);
+      settingsBtn.classList.toggle('vc-active', willOpen);
+    });
+    panelEl?.addEventListener('pointerdown', (e) => {
+      if (!settingsPop || settingsPop.classList.contains('vc-hidden')) return;
+      if (!e.target.closest('#vc-settings-popover, #vc-settings-btn')) {
+        settingsPop.classList.add('vc-hidden');
+        settingsBtn?.classList.remove('vc-active');
+      }
+    });
+
     byId('vc-hotkey-btn')?.addEventListener('click', () => {
       isRecordingHotkey = !isRecordingHotkey;
       updateHotkeyButtonText();
@@ -3631,7 +4480,7 @@
 
     header?.addEventListener('pointerdown', (e) => {
       if (e.button !== undefined && e.button !== 0) return;
-      if (e.target.closest('button')) return;
+      if (e.target.closest('button, #vc-settings-popover')) return;
       e.preventDefault();
       isDraggingPanel = true;
       const rect = panelEl.getBoundingClientRect();
@@ -3685,16 +4534,22 @@
     window.addEventListener('mouseup', stopPanelDrag, true);
     window.addEventListener('blur', stopPanelDrag);
 
-    byId('vc-advanced-toggle-btn')?.addEventListener('click', () => {
-      isAdvancedView = !isAdvancedView;
-      byId('vc-advanced-top')?.classList.toggle('vc-hidden', !isAdvancedView);
-      byId('vc-settings-bar')?.classList.toggle('vc-hidden', !isAdvancedView);
-      byId('vc-reveal-btn')?.classList.toggle('vc-hidden', !(isAdvancedView && lastDownloadId !== null && !isDownloading));
+    const syncOptionsDrawerVisibility = () => {
+      byId('vc-video-info-top')?.classList.toggle('vc-hidden', !isAdvancedView);
+      byId('vc-advanced-top')?.classList.toggle('vc-hidden', !(isAdvancedView && mode === 'fragment'));
       const advBtn = byId('vc-advanced-toggle-btn');
+      const advLbl = byId('vc-advanced-toggle-label');
       advBtn?.classList.toggle('vc-open', isAdvancedView);
       advBtn?.setAttribute('aria-expanded', isAdvancedView ? 'true' : 'false');
+      if (advLbl) advLbl.textContent = isAdvancedView ? 'Hide options' : 'More options';
+    };
+
+    byId('vc-advanced-toggle-btn')?.addEventListener('click', () => {
+      isAdvancedView = !isAdvancedView;
+      syncOptionsDrawerVisibility();
       renderQualities();
       syncSlidersUI();
+      syncCropInputsUI();
     });
 
     panelEl.querySelectorAll('.vc-mode-tab').forEach((tab) => {
@@ -3717,12 +4572,65 @@
         byId('vc-fragment-box')?.classList.toggle('vc-expanded', mode === 'fragment');
         byId('vc-time-collapse')?.classList.toggle('vc-open', mode === 'fragment');
         byId('vc-preview-btn')?.classList.toggle('vc-hidden', mode !== 'fragment');
-        byId('vc-frag-summary')?.classList.toggle('vc-full-mode', mode === 'full');
+        byId('vc-frag-summary')?.classList.toggle('vc-full-mode', mode !== 'fragment');
+        syncOptionsDrawerVisibility();
+        renderQualities();
         syncSlidersUI();
+        syncCropInputsUI();
         updateDownloadButtonLabel();
         mountMarkersOnProgressBar();
         broadcastStateToFrames();
+
+        if (mode === 'screenshot') {
+          captureScreenshotForCurrentVideo();
+        }
       });
+    });
+
+    const cropToggleBtn = byId('vc-crop-toggle-btn');
+    const inCropW = byId('vc-crop-width');
+    const inCropH = byId('vc-crop-height');
+    const cropResetBtn = byId('vc-crop-reset');
+
+    cropToggleBtn?.addEventListener('click', () => {
+      isCropEnabled = !isCropEnabled;
+      syncCropInputsUI();
+      mountMarkersOnProgressBar();
+      broadcastStateToFrames();
+    });
+
+    const applyCropDimFromInputs = (axis) => {
+      const { baseW, baseH } = getTargetBaseResolution();
+      if (axis === 'w' && inCropW) {
+        const raw = parseInt(inCropW.value, 10);
+        if (Number.isFinite(raw) && raw > 0) {
+          const clamped = Math.max(16, Math.min(baseW, Math.round(raw / 2) * 2));
+          const newW = Math.max(0.05, Math.min(1, clamped / baseW));
+          const centerX = cropRect.x + cropRect.w / 2;
+          const newX = Math.max(0, Math.min(1 - newW, centerX - newW / 2));
+          cropRect = { ...cropRect, x: newX, w: newW };
+        }
+      } else if (axis === 'h' && inCropH) {
+        const raw = parseInt(inCropH.value, 10);
+        if (Number.isFinite(raw) && raw > 0) {
+          const clamped = Math.max(16, Math.min(baseH, Math.round(raw / 2) * 2));
+          const newH = Math.max(0.05, Math.min(1, clamped / baseH));
+          const centerY = cropRect.y + cropRect.h / 2;
+          const newY = Math.max(0, Math.min(1 - newH, centerY - newH / 2));
+          cropRect = { ...cropRect, y: newY, h: newH };
+        }
+      }
+      updateCropBoxDOM();
+      syncCropInputsUI();
+      mountMarkersOnProgressBar();
+      broadcastStateToFrames();
+    };
+
+    inCropW?.addEventListener('change', () => applyCropDimFromInputs('w'));
+    inCropH?.addEventListener('change', () => applyCropDimFromInputs('h'));
+    cropResetBtn?.addEventListener('click', () => {
+      resetCropRect(true);
+      mountMarkersOnProgressBar();
     });
 
     panelEl.querySelectorAll('[data-step]').forEach((btn) => {
@@ -3827,7 +4735,7 @@
         if (isPreviewingLoop) {
           v.pause();
           isPreviewingLoop = false;
-          if (previewBtn) previewBtn.textContent = '▶ Preview Clip';
+          if (previewBtn) previewBtn.textContent = '▶ Play';
         } else {
           lastInternalSeekAt = Date.now();
           v.currentTime = startTime;
@@ -3839,18 +4747,13 @@
         if (isPreviewingLoop) {
           relayToTab({ type: 'VC_IFRAME_CMD', cmd: 'pause' });
           isPreviewingLoop = false;
-          if (previewBtn) previewBtn.textContent = '▶ Preview Clip';
+          if (previewBtn) previewBtn.textContent = '▶ Play';
         } else {
           relayToTab({ type: 'VC_IFRAME_CMD', cmd: 'preview', startTime, endTime });
           isPreviewingLoop = true;
           if (previewBtn) previewBtn.textContent = '⏸ Stop';
         }
       }
-    });
-
-    const fetchBtn = byId('vc-fetch-formats-btn');
-    fetchBtn?.addEventListener('click', () => {
-      fetchFormatsForCurrentVideo(true);
     });
 
     // Download Button
@@ -3877,6 +4780,59 @@
       byId('vc-bug-drawer')?.classList.add('vc-hidden');
       byId('vc-report-bug-btn')?.classList.remove('vc-active');
       if (progFill) progFill.style.width = '3%';
+
+      if (mode === 'screenshot') {
+        cancelBtn?.classList.add('vc-hidden');
+        progActions?.classList.add('vc-hidden');
+        if (progStatus) progStatus.textContent = 'Preparing screenshot for download...';
+        try {
+          const v = findLocalVideo();
+          const useRemote = shouldUseRemoteIframe(v);
+          const targetH = (!selectedQuality?.audioOnly && selectedQuality?.height)
+            ? selectedQuality.height
+            : (availableQualities.find((q) => !q.audioOnly)?.height || 1080);
+          const curTime = getCurrentPlayerTime();
+          const videoKey = getVideoIdentityKey(v, useRemote);
+
+          let shot = lastScreenshot;
+          const isShotFresh = shot &&
+            shot.videoKey === videoKey &&
+            shot.height === targetH &&
+            Math.abs((shot.time || 0) - curTime) <= 0.45 &&
+            (shot.base64Png || shot.cachedFilePath);
+
+          if (!isShotFresh) {
+            shot = await captureScreenshotForCurrentVideo();
+          }
+          if (!shot || (!shot.base64Png && !shot.cachedFilePath)) {
+            throw new Error(lastDownloadError || 'Failed to capture screenshot');
+          }
+
+          if (progFill) progFill.style.width = '85%';
+          if (progStatus) progStatus.textContent = 'Select folder in Chrome save dialog...';
+
+          const saveRes = await chrome.runtime.sendMessage({
+            type: 'SAVE_SCREENSHOT',
+            base64Png: shot.base64Png || '',
+            cachedFilePath: shot.cachedFilePath || '',
+            title: getVideoTitle(),
+            height: shot.height || targetH,
+            currentTime: shot.time ?? curTime
+          });
+
+          if (!saveRes?.ok) {
+            throw new Error(saveRes?.error || 'Failed to save screenshot');
+          }
+        } catch (err) {
+          isDownloading = false;
+          lastDownloadError = err.message || 'Failed to save screenshot';
+          if (dlBtn) dlBtn.disabled = false;
+          if (progStatus) progStatus.textContent = `❌ Error: ${err.message}`;
+          byId('vc-post-download-wrap')?.classList.remove('vc-hidden');
+        }
+        return;
+      }
+
       if (progStatus) progStatus.textContent = 'Preparing and downloading video...';
 
       try {
@@ -3895,6 +4851,7 @@
           audioOnly: selectedQuality.audioOnly,
           isLive: isCurrentVideoLive(),
           preciseCut,
+          crop: (mode === 'fragment' && isCropEnabled && !selectedQuality?.audioOnly && isCropActive()) ? { ...cropRect } : null,
           userAgent: navigator.userAgent
         });
 
@@ -4033,23 +4990,30 @@
     panelEl.classList.toggle('vc-hidden', !isOpen);
     if (isOpen) {
       isAdvancedView = false;
+      byId('vc-video-info-top')?.classList.add('vc-hidden');
       byId('vc-advanced-top')?.classList.add('vc-hidden');
-      byId('vc-settings-bar')?.classList.add('vc-hidden');
+      byId('vc-settings-popover')?.classList.add('vc-hidden');
+      byId('vc-settings-btn')?.classList.remove('vc-active');
       byId('vc-reveal-btn')?.classList.add('vc-hidden');
       const advBtn = byId('vc-advanced-toggle-btn');
+      const advLbl = byId('vc-advanced-toggle-label');
       advBtn?.classList.remove('vc-open');
       advBtn?.setAttribute('aria-expanded', 'false');
+      if (advLbl) advLbl.textContent = 'More options';
       renderQualities();
       promotePanelToTopLayer(panelEl);
       refreshVideoState();
       broadcastStateToFrames();
       fetchFormatsForCurrentVideo(false);
     } else {
+      byId('vc-settings-popover')?.classList.add('vc-hidden');
+      byId('vc-settings-btn')?.classList.remove('vc-active');
       try {
         if (typeof panelEl?.hidePopover === 'function') panelEl.hidePopover();
       } catch (_) {}
       if (markersEl) markersEl.classList.add('vc-hidden');
       if (videoHighlightEl) videoHighlightEl.classList.add('vc-hidden');
+      if (cropOverlayEl) cropOverlayEl.classList.add('vc-hidden');
       broadcastStateToFrames();
       if (isPreviewingLoop) {
         if (activeVideo) activeVideo.pause();
@@ -4112,15 +5076,64 @@
   document.addEventListener('fullscreenchange', handleFullscreenChange, true);
   document.addEventListener('webkitfullscreenchange', handleFullscreenChange, true);
 
-  // Automatic YouTube Chapter (Episode) selection when clicking on a chapter on the timeline, in the Chapters panel, or on a description timestamp
+  // Automatic YouTube Chapter (Episode) selection:
+  // - Clicking a chapter on the timeline, in the Chapters panel, or on a description timestamp selects that chapter.
+  // - Dragging (scrubbing) YouTube's native timeline slider does NOT move the user's selected S/E fragment!
   let lastChapterClickAt = 0;
+  let ytTimelinePointerDown = null;
+  let ytLastTimelineDragAt = 0;
+
+  if (window.location.hostname.includes('youtube.com')) {
+    document.addEventListener('pointerdown', (e) => {
+      if (!isContextValid() || draggingSlider) return;
+      if (e.button !== undefined && e.button !== 0) return;
+      const target = e.target;
+      if (!target || typeof target.closest !== 'function') return;
+      if (target.closest('#vc-native-markers, #vc-clipper-panel, #vc-drag-shield, #vc-crop-overlay, #vc-flash-overlay')) return;
+
+      const actualBar = getActiveYouTubeProgressBar();
+      if (!actualBar) return;
+      const barRect = actualBar.getBoundingClientRect();
+      const onBarDOM = Boolean(target.closest('.ytp-progress-bar-container, .ytp-progress-bar, .ytp-scrubber-container'));
+      const onBarCoords =
+        barRect.width > 0 &&
+        e.clientX >= barRect.left - 4 &&
+        e.clientX <= barRect.right + 4 &&
+        e.clientY >= barRect.top - 14 &&
+        e.clientY <= barRect.bottom + 14;
+
+      if (onBarDOM || onBarCoords) {
+        ytTimelinePointerDown = { x: e.clientX, y: e.clientY, dragged: false };
+      }
+    }, true);
+
+    window.addEventListener('pointermove', (e) => {
+      if (!ytTimelinePointerDown) return;
+      if (!ytTimelinePointerDown.dragged && Math.abs(e.clientX - ytTimelinePointerDown.x) > 5) {
+        ytTimelinePointerDown.dragged = true;
+        ytLastTimelineDragAt = Date.now();
+      } else if (ytTimelinePointerDown.dragged) {
+        ytLastTimelineDragAt = Date.now();
+      }
+    }, true);
+
+    const endYtTimelinePointer = () => {
+      if (!ytTimelinePointerDown) return;
+      if (ytTimelinePointerDown.dragged) {
+        ytLastTimelineDragAt = Date.now();
+      }
+      ytTimelinePointerDown = null;
+    };
+    window.addEventListener('pointerup', endYtTimelinePointer, true);
+    window.addEventListener('pointercancel', endYtTimelinePointer, true);
+  }
 
   const handleYouTubeChapterInteraction = (e) => {
     if (!isContextValid() || !window.location.hostname.includes('youtube.com')) return;
     if (draggingSlider) return;
     const target = e.target;
     if (!target || typeof target.closest !== 'function') return;
-    if (target.closest('#vc-native-markers, #vc-clipper-panel, #vc-drag-shield')) return;
+    if (target.closest('#vc-native-markers, #vc-clipper-panel, #vc-drag-shield, #vc-crop-overlay, #vc-flash-overlay')) return;
 
     const chapters = getYouTubeChapters();
     if (!chapters || chapters.length < 2) return;
@@ -4138,6 +5151,8 @@
         e.clientY <= barRect.bottom + 14;
 
       if (clickedBarDOM || clickedBarCoords) {
+        // If user dragged/scrubbed YouTube's timeline slider (> 5px), keep their existing S/E fragment untouched!
+        if (ytTimelinePointerDown?.dragged || (Date.now() - ytLastTimelineDragAt < 450)) return;
         let matchedChap = null;
         const allContainers = getYouTubeChapterContainers(actualBar);
         if (allContainers.length >= 2 && allContainers.length === chapters.length) {
@@ -4206,10 +5221,11 @@
   // Listen only on 'click' (after mouseup finishes cleanly) so moving S/E handles never traps YouTube in scrubbing mode
   document.addEventListener('click', handleYouTubeChapterInteraction, true);
 
-  // Also listen for native <video> seeking initiated by YouTube (e.g. clicking a timestamp link, chapter card, or timeline)
+  // Also listen for native <video> seeking initiated by YouTube (e.g. keyboard chapter skip or chapter card),
+  // but NEVER while the user is holding/dragging YouTube's native timeline slider!
   document.addEventListener('seeking', (e) => {
     if (!isContextValid() || !window.location.hostname.includes('youtube.com')) return;
-    if (draggingSlider) return;
+    if (draggingSlider || ytTimelinePointerDown || (Date.now() - ytLastTimelineDragAt < 450)) return;
     // Ignore seeks triggered by our own slider drag, step buttons, or an already-handled chapter click
     if (Date.now() - lastInternalSeekAt < 400 || Date.now() - lastChapterClickAt < 650) return;
     const v = e.target;
@@ -4332,6 +5348,7 @@
       if (!isOpen) {
         if (markersEl) markersEl.classList.add('vc-hidden');
         if (videoHighlightEl) videoHighlightEl.classList.add('vc-hidden');
+        if (cropOverlayEl) cropOverlayEl.classList.add('vc-hidden');
       }
       broadcastStateToFrames();
       return;
@@ -4351,7 +5368,7 @@
     if (msg.type === 'VC_PREVIEW_ENDED_FROM_IFRAME' && IS_TOP_WINDOW) {
       isPreviewingLoop = false;
       const previewBtn = byId('vc-preview-btn');
-      if (previewBtn) previewBtn.textContent = '▶ Preview Clip';
+      if (previewBtn) previewBtn.textContent = '▶ Play';
       return;
     }
 
@@ -4369,6 +5386,16 @@
       if (typeof msg.videoDuration === 'number' && msg.videoDuration > 0) videoDuration = msg.videoDuration;
       if (typeof msg.isDurationLocked === 'boolean') isDurationLocked = msg.isDurationLocked;
       if (typeof msg.lockedDuration === 'number' && msg.lockedDuration > 0) lockedDuration = msg.lockedDuration;
+      if (typeof msg.audioOnly === 'boolean') remoteAudioOnly = msg.audioOnly;
+      if (typeof msg.isCropEnabled === 'boolean') isCropEnabled = msg.isCropEnabled;
+      if (msg.cropRect && typeof msg.cropRect.w === 'number' && typeof msg.cropRect.h === 'number') {
+        cropRect = {
+          x: Number(msg.cropRect.x) || 0,
+          y: Number(msg.cropRect.y) || 0,
+          w: Number(msg.cropRect.w) || 1,
+          h: Number(msg.cropRect.h) || 1
+        };
+      }
 
       const v = findLocalVideo();
       const isAllowedFrame = (activeIframeId === null || myFrameId === -1 || activeIframeId === myFrameId);
@@ -4379,6 +5406,7 @@
       } else {
         if (markersEl) markersEl.classList.add('vc-hidden');
         if (videoHighlightEl) videoHighlightEl.classList.add('vc-hidden');
+        if (cropOverlayEl) cropOverlayEl.classList.add('vc-hidden');
       }
       return;
     }
@@ -4388,6 +5416,19 @@
       if (typeof msg.endTime === 'number') endTime = msg.endTime;
       if (typeof msg.videoDuration === 'number' && msg.videoDuration > 0) videoDuration = msg.videoDuration;
       syncSlidersUI();
+      return;
+    }
+
+    if (msg.type === 'VC_CROP_MOVED_FROM_IFRAME' && IS_TOP_WINDOW) {
+      if (msg.cropRect && typeof msg.cropRect.w === 'number' && typeof msg.cropRect.h === 'number') {
+        cropRect = {
+          x: Number(msg.cropRect.x) || 0,
+          y: Number(msg.cropRect.y) || 0,
+          w: Number(msg.cropRect.w) || 1,
+          h: Number(msg.cropRect.h) || 1
+        };
+        syncCropInputsUI();
+      }
       return;
     }
 
@@ -4407,6 +5448,8 @@
       } else if (msg.cmd === 'pause') {
         isPreviewingLoop = false;
         try { v.pause(); } catch (_) {}
+      } else if (msg.cmd === 'flash') {
+        triggerCameraFlash(msg.toastText || '📸 Screenshot copied to clipboard');
       }
       return;
     }
@@ -4433,9 +5476,9 @@
         lastDownloadError = '';
         if (dlBtn) dlBtn.disabled = false;
         if (progFill) progFill.style.width = '100%';
-        const mediaLabel = selectedQuality?.audioOnly ? 'Audio' : 'Video';
+        const mediaLabel = mode === 'screenshot' ? 'Screenshot' : (selectedQuality?.audioOnly ? 'Audio' : 'Video');
         progStatus.textContent = `✅ ${mediaLabel} successfully downloaded`;
-        revealBtn?.classList.toggle('vc-hidden', !isAdvancedView);
+        revealBtn?.classList.remove('vc-hidden');
         cancelBtn?.classList.add('vc-hidden');
         progActions?.classList.add('vc-hidden');
         byId('vc-post-download-wrap')?.classList.remove('vc-hidden');

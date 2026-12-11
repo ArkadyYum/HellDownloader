@@ -114,10 +114,10 @@
     document.addEventListener('loadedmetadata', syncYouTubePlayerMeta, true);
   }
 
-  // On TikTok, Instagram, Threads, and X/Twitter, extract per-video permalink, direct MP4 stream URLs, qualities, and caption from DOM & React Fiber (MAIN world)
+  // On TikTok, Instagram, Facebook, Threads, and X/Twitter, extract per-video permalink, direct MP4 stream URLs, qualities, and caption from DOM & React Fiber (MAIN world)
   if (
     typeof window !== 'undefined' &&
-    /(tiktok\.com|instagram\.com|threads\.net|threads\.com|x\.com|twitter\.com)$/i.test(window.location.hostname)
+    /(tiktok\.com|instagram\.com|facebook\.com|threads\.net|threads\.com|x\.com|twitter\.com)$/i.test(window.location.hostname)
   ) {
     const isDecoyUrl = (u) => !u || /ttwstatic\.com|tiktok_web_login_static|playback1\.mp4/i.test(u);
 
@@ -375,6 +375,8 @@
         let tiktokId = '';
         let authorId = '';
         let shortcode = '';
+        let fbVideoId = '';
+        let fbPermalink = '';
         let caption = '';
 
         const addStream = (url) => {
@@ -466,6 +468,35 @@
           }
         }
 
+        // Also check DOM links inside singleVideoRoot / closest article on Instagram and Facebook
+        if (host.includes('instagram.com')) {
+          const igCard = v.closest('article') || singleVideoRoot;
+          if (igCard && igCard.querySelectorAll) {
+            for (const a of igCard.querySelectorAll('a[href]')) {
+              const href = a.href || '';
+              const igm = href.match(/instagram\.com\/(?:[^/]+\/)?(?:reel|reels|p)\/([A-Za-z0-9_-]{6,20})/i);
+              if (igm && igm[1]) {
+                shortcode = igm[1];
+                break;
+              }
+            }
+          }
+        }
+        if (host.includes('facebook.com')) {
+          const fbCard = v.closest('[role="article"], article') || singleVideoRoot;
+          if (fbCard && fbCard.querySelectorAll) {
+            for (const a of fbCard.querySelectorAll('a[href]')) {
+              const href = a.href || '';
+              const fbm = href.match(/facebook\.com\/(?:reel\/(\d+)|[^/]+\/videos\/(?:[^/]+\/)?(\d+)|watch\/?\?[^#]*v=(\d+)|share\/[rv]\/([A-Za-z0-9_-]+))/i);
+              if (fbm) {
+                fbPermalink = href.split('#')[0];
+                if (fbm[1] || fbm[2] || fbm[3]) fbVideoId = fbm[1] || fbm[2] || fbm[3];
+                break;
+              }
+            }
+          }
+        }
+
         // 3. Walk up React Fiber props starting from both <video> and singleVideoRoot (e.g. <article>)
         const visited = new WeakSet();
         let nodesChecked = 0;
@@ -549,12 +580,27 @@
             !shortcode &&
             typeof candCode === 'string' &&
             /^[A-Za-z0-9_-]{8,15}$/.test(candCode) &&
-            (obj.pk || obj.media_type || obj.video_versions || obj.videoVersions || obj.user || obj.owner)
+            (obj.pk || obj.media_type || obj.video_versions || obj.videoVersions || obj.user || obj.owner || obj.caption)
           ) {
             shortcode = candCode;
           }
 
-          for (const key of ['playAddr', 'PlayAddr', 'downloadAddr', 'DownloadAddr', 'bitrateInfo', 'bitRateList', 'BitrateInfo', 'UrlList', 'urlList', 'videoUrl', 'video_url', 'src', 'url', 'video', 'item', 'itemInfo', 'itemStruct', 'media', 'post', 'data']) {
+          // Facebook video_id / permalink_url / playable_url
+          if (host.includes('facebook.com')) {
+            if (!fbVideoId && (typeof obj.video_id === 'string' || typeof obj.video_id === 'number') && /^\d{8,22}$/.test(String(obj.video_id))) {
+              fbVideoId = String(obj.video_id);
+            }
+            if (!fbVideoId && typeof obj.videoId === 'string' && /^\d{8,22}$/.test(obj.videoId)) {
+              fbVideoId = obj.videoId;
+            }
+            if (!fbPermalink && typeof obj.permalink_url === 'string' && /facebook\.com\/.+(?:reel|videos|watch)/i.test(obj.permalink_url)) {
+              fbPermalink = obj.permalink_url;
+            }
+            if (typeof obj.playable_url_quality_hd === 'string') addStream(obj.playable_url_quality_hd);
+            if (typeof obj.playable_url === 'string') addStream(obj.playable_url);
+          }
+
+          for (const key of ['playAddr', 'PlayAddr', 'downloadAddr', 'DownloadAddr', 'bitrateInfo', 'bitRateList', 'BitrateInfo', 'UrlList', 'urlList', 'videoUrl', 'video_url', 'src', 'url', 'video', 'item', 'itemInfo', 'itemStruct', 'media', 'post', 'data', 'story', 'videoData']) {
             if (key in obj) {
               const val = obj[key];
               if (typeof val === 'string') addStream(val);
@@ -563,16 +609,16 @@
           }
         };
 
-        const fiberRoots = [getReactFiber(v), getReactFiber(singleVideoRoot)].filter(Boolean);
+        const fiberRoots = [getReactFiber(v), getReactFiber(v.closest?.('article, [role="article"]')), getReactFiber(singleVideoRoot)].filter(Boolean);
         const seenFibers = new WeakSet();
         for (const startFiber of fiberRoots) {
           let fiber = startFiber;
-          for (let step = 0; step < 35 && fiber; step++) {
+          for (let step = 0; step < 50 && fiber; step++) {
             if (seenFibers.has(fiber)) break;
             seenFibers.add(fiber);
             if (fiber.stateNode && fiber.stateNode instanceof Element) {
               const vLen = fiber.stateNode.querySelectorAll?.('video')?.length || 0;
-              if (vLen > 1 && !tiktokId) {
+              if (vLen > 1 && !tiktokId && !shortcode && !fbVideoId) {
                 break;
               }
             }
@@ -580,6 +626,8 @@
             if (foundStreams.length > 0 && tiktokId && authorId && (!host.includes('tiktok.com') || tiktokQualitiesMap.size >= 2)) {
               break;
             }
+            if (host.includes('instagram.com') && shortcode) break;
+            if (host.includes('facebook.com') && (fbPermalink || fbVideoId)) break;
             fiber = fiber.return;
           }
         }
@@ -660,6 +708,8 @@
           v.dataset.vcPermalink = `https://www.tiktok.com/${userPart}/video/${tiktokId}`;
         } else if (host.includes('instagram.com') && shortcode) {
           v.dataset.vcPermalink = `https://www.instagram.com/reel/${shortcode}/`;
+        } else if (host.includes('facebook.com') && (fbPermalink || fbVideoId)) {
+          v.dataset.vcPermalink = fbPermalink || `https://www.facebook.com/watch/?v=${fbVideoId}`;
         } else if ((host.includes('threads.net') || host.includes('threads.com')) && shortcode) {
           v.dataset.vcPermalink = `${window.location.origin}/t/${shortcode}`;
         }

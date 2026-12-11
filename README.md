@@ -7,12 +7,13 @@
 
   <p>
     <img src="https://img.shields.io/badge/In--Player_Timeline_Clipper-30363d?style=flat" alt="In-Player Timeline Clipper" height="22" />
+    <img src="https://img.shields.io/badge/Visual_Area_Crop-30363d?style=flat" alt="Visual Area Crop" height="22" />
+    <img src="https://img.shields.io/badge/Instant_4K_Screenshot-30363d?style=flat" alt="Instant 4K Screenshot" height="22" />
     <img src="https://img.shields.io/badge/1--Frame_Precision-30363d?style=flat" alt="1-Frame Precision" height="22" />
     <img src="https://img.shields.io/badge/Up_to_4K_60fps-30363d?style=flat" alt="Up to 4K 60fps" height="22" />
     <img src="https://img.shields.io/badge/MP3_Audio-30363d?style=flat" alt="MP3 Audio" height="22" />
     <img src="https://img.shields.io/badge/1--Click_Chapters-30363d?style=flat" alt="1-Click Chapters" height="22" />
     <img src="https://img.shields.io/badge/Live_Streams-30363d?style=flat" alt="Live Streams" height="22" />
-    <img src="https://img.shields.io/badge/Built--in_DoH_Bridge-30363d?style=flat" alt="Built-in DoH Bridge" height="22" />
     <img src="https://img.shields.io/badge/No_Ads-30363d?style=flat" alt="No Ads" height="22" />
   </p>
 
@@ -32,7 +33,7 @@
   <p>
     <a href="https://github.com/ArkadyYum/HellDownloader/releases/latest/download/HellDownloader_Setup.zip"><b>Download Installer</b></a> &nbsp;·&nbsp;
     <a href="#-1-click-download--installation-takes-1-minute"><b>Installation Guide</b></a> &nbsp;·&nbsp;
-    <a href="#-whats-new-in-v121"><b>What's New (v1.2.1)</b></a> &nbsp;·&nbsp;
+    <a href="#-whats-new-in-v13"><b>What's New (v1.3)</b></a> &nbsp;·&nbsp;
     <a href="https://github.com/ArkadyYum/HellDownloader/discussions/1"><b>💬 Discussions & Feedback</b></a> &nbsp;·&nbsp;
     <a href="https://github.com/ArkadyYum/HellDownloader/issues"><b>Report Bug</b></a> &nbsp;·&nbsp;
     <a href="https://www.donationalerts.com/r/yumarkady"><b>Donate</b></a>
@@ -52,28 +53,28 @@
 ## ✨ Key Features
 
 <p align="center">
-  <img src="docs/promo-en.webp" alt="HellDownloader Demo — 4K Download, Timeline Fragment Cut, Shorts & Reels, Chapters & Duration Lock" width="100%" />
+  <img src="docs/promo-en.webp" alt="HellDownloader v1.3 Demo — 4K Download, Shorts & Reels, Live Streams, Timeline Fragment Cut, Chapters, Visual Area Crop & Instant Screenshot" width="100%" />
 </p>
 
-* **🎬 Full Video or ✂️ Frame-Accurate Fragment Cut:** Start (`S`) and End (`E`) handles mount directly onto the video player's native timeline scrub bar while you watch.
-* **Frame-by-Frame Precision (`1f` / `1s`):** Fine-tune clip boundaries, lock clip duration (`🔒`), and loop-preview your exact cut (`▶ Preview Clip`) before downloading.
-* **1-Click Chapter Selection:** Clicking any chapter segment on the video timeline automatically snaps the `S` and `E` markers to that chapter's start and end times and pre-fills the chapter title.
-* **Works Directly in Your Own Browser:** No need to copy-paste URLs into a separate desktop app or sign into a secondary embedded browser — uses your active browser session seamlessly.
-* **Live Stream Recording:** Record clips directly from active live streams.
-* **Built-in DoH Bridge:** Works reliably even when your ISP's DNS is unstable or restricted.
+* **🎬 Full Video, ✂️ Fragment Cut & 📸 Instant Screenshot:** Download full videos up to 4K/MP3, trim exact clips directly on the player's native timeline (`S` / `E` markers), or snap clean full-res frames straight to your clipboard or PNG with zero player UI overlays.
+* **📐 Interactive Visual Area Crop:** Activate **`Crop`** in `Fragment` mode to drag a precision red crop frame directly over the video and cut out only the region you need (e.g., extract clean 16:9 footage from a framed vertical Short) with live `W × H px` dimensions.
+* **Frame-by-Frame Precision (`‹` / `›`):** Fine-tune clip boundaries frame by frame, lock clip duration (`🔒`), and loop-preview your exact cut (`▶ Play`) before downloading.
+* **1-Click Chapter Selection:** Clicking any timestamped chapter on the YouTube timeline automatically snaps `S` and `E` to that chapter's boundaries (songs, podcasts, or video segments) while dragging the native playhead leaves your custom selection untouched.
+* **Works Directly in Your Own Browser:** Works across YouTube, Shorts, Instagram Reels, TikTok, Twitch Live, VK Video, and 1,000+ other sites — no copy-pasting URLs into separate apps, no ads.
+* **Live Stream Recording & Built-in DoH Bridge:** Clip directly from active live streams and stay resilient even when ISP DNS is restricted.
 * **Works Across All Chromium Browsers:** Google Chrome, Microsoft Edge, Brave, Opera / Opera GX, Vivaldi, Yandex Browser.
-* **Configurable Auto-Updates:** Automatically checks for core & media engine updates in the background, with a 1-click **`Auto-update`** toggle in the `Advanced View` (`⚙️`) settings bar if you prefer manual control.
+* **Configurable Auto-Updates:** Automatically keeps HellDownloader and `yt-dlp` up to date in the background, with a 1-click **`Auto-update`** toggle and custom shortcut picker inside the header **`⚙️`** menu.
 
 ---
 
-## 🆕 What's New in v1.2.1
+## 🆕 What's New in v1.3
 
-* **Reliable FFmpeg Auto-Setup via GitHub:** Switched FFmpeg installer and added automatic on-demand recovery in `host.js` using official `yt-dlp/FFmpeg-Builds` on GitHub Releases (fixing `ffmpeg.exe not found` when `gyan.dev` is blocked by ISP filters).
-* **Full Multi-Quality HLS Discovery & 2× Faster Segment Downloads:** Automatically resolves parent master manifests (`index.m3u8`) from single-resolution sub-playlists (`index_1080p.m3u8` / `index_2160p.m3u8`) on sites like Higgsfield AI and bumps concurrent HLS fragments to 8.
-* **Custom Stream Auth Header Forwarding & Fullscreen Polish:** Captures custom player request headers (`Origin`, `Authorization`, `Authorizations`, `X-*`) for protected HLS/DASH streams, and hides/resets the green active-video highlight frame cleanly when entering or exiting fullscreen.
-* **Minimalist Compact HUD & `Advanced View`:** Clean 4-column quality grid (`144p`–`4K` + `MP3`) and one-click mode tabs by default; expandable `Advanced View` houses frame-step controls (`1f` / `1s`), duration lock (`🔒`), manual format refresh, and settings (`⚙️` shortcut & `Auto-update`).
-* **TikTok, VK Clips & YouTube Shorts Upgrades:** Accurate timeline slider alignment on YouTube Shorts, TikTok, and letterboxed/pillarboxed players; full feed & multi-quality detection on TikTok (with direct CDN fallback); fixed VK Clips downloading the vertical clip itself rather than the linked full-length source video.
-* **Stronger Network Resilience:** Built-in DNS-over-HTTPS (DoH) local bridge and automatic HLS/multi-client fallback when ISP caches or DNS restrict media streams, plus cleaner diagnostic bug reports.
+* **🆕 Instant Full-Res Screenshot (`Shot` Mode):** New standalone **`Shot`** button captures the current frame at the selected resolution (up to 4K), triggers a silent camera flash, copies it straight to your Windows clipboard (`📸 Screenshot copied to clipboard`), and lets you save a clean lossless PNG (`Download (2160 PNG)`) with zero player UI overlays.
+* **🆕 Interactive Visual Area Crop (`Crop`):** New **`Crop`** toggle inside `Fragment` → `More options` places a draggable red crop frame with 4 corner handles over the video, live `W × H px` readout synced to the chosen quality, and automatic FFmpeg spatial cropping on download.
+* **✨ Redesigned Minimalist UI:** Cleaner `368px` layout with grouped `Full | Fragment` + standalone `Shot` controls, unified 5-column equal-sized quality grid with inline **`↻`** refresh button, header **`⚙️`** settings popover (`Hotkey` + `Auto-update`), and aligned `More options` / `Hide options` drawer with 1-frame steppers (`‹` / `›`).
+* **🎯 YouTube & VK Video Timeline Fixes:** Fixed vertical alignment of `S` / `E` markers on YouTube's updated 2026 progress bar, distinguished chapter clicks from playhead drags (so dragging the YouTube scrubber no longer overwrites your custom `S`/`E` range), and fixed VK Video `4:3` timeline alignment & Shadow DOM player detection.
+* **🌐 Facebook, Instagram, Pinterest & Rutube Fixes:** Filtered out audio-only DASH/HLS streams on Facebook (Issue `#2`), Instagram Home Feed, and Pinterest (`_audio.m3u8`), added deep post/reel link extraction, and improved Rutube stderr logging.
+* **⚙️ Reliable `yt-dlp` Auto-Updates & Clearer Network Hints:** Fixed detached background `yt-dlp -U` updates (so browser port close never interrupts updates), prevented `register.js` from downgrading newer binaries, improved Split-Tunnel VPN cookie fallback order, and added a clear English diagnostic hint when YouTube connections time out.
 
 ---
 
@@ -94,7 +95,7 @@
 2. **Open Chrome Extensions:** Click the **Three Dots `⋮`** in the top-right corner of your browser → **Extensions** → **Manage Extensions** (or open `chrome://extensions`).
 3. **Enable & Load:** Turn **ON** **Developer mode** (top-right), then click **Load unpacked** (top-left).
 4. **Select the `extension` folder:** In the folder window that opens, select the **`extension`** subfolder inside your unpacked folder (or simply press **`Ctrl+V`**) and click **Select Folder**.
-5. **Done!** Open any video in your browser and press **`Shift+F8`** on your keyboard (you can change the shortcut anytime in **`Advanced View` (`⚙️`)**).
+5. **Done!** Open any video in your browser and press **`Shift+F8`** on your keyboard (you can change the shortcut anytime via the **`⚙️`** gear icon in the panel header).
 
 ### 🗑️ How to Uninstall:
 * Double-click **`uninstall.bat`** — it removes the runtime files and cleans up the browser registry keys in 1 second.

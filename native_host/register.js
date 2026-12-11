@@ -33,7 +33,7 @@ const manifestPath = path.join(extDir, 'manifest.json');
 let manifest = {
   manifest_version: 3,
   name: 'HellDownloader',
-  version: '1.2.1',
+  version: '1.3',
   description: 'HellDownloader — universal HTML5 video & frame-accurate fragment clipper up to 4K.',
   key: keyData.keyBase64,
   icons: {
@@ -125,15 +125,19 @@ const srcHostJs = path.join(hostDir, 'host.js');
 const dstHostJs = path.join(safeRuntimeDir, 'host.js');
 fs.copyFileSync(srcHostJs, dstHostJs);
 
-// Copy binaries (yt-dlp.exe, ffmpeg.exe if present) to pure-ASCII bin dir
+// Copy binaries (yt-dlp.exe, ffmpeg.exe if present) to pure-ASCII bin dir (never downgrade a newer auto-updated binary!)
 const localBinDir = path.join(hostDir, 'bin');
 if (fs.existsSync(localBinDir)) {
   for (const file of fs.readdirSync(localBinDir)) {
     const srcFile = path.join(localBinDir, file);
     const dstFile = path.join(safeBinDir, file);
     try {
-      if (fs.statSync(srcFile).isFile()) {
-        fs.copyFileSync(srcFile, dstFile);
+      const sStat = fs.statSync(srcFile);
+      if (sStat.isFile()) {
+        const dStat = fs.existsSync(dstFile) ? fs.statSync(dstFile) : null;
+        if (!dStat || sStat.mtimeMs > dStat.mtimeMs + 1000) {
+          fs.copyFileSync(srcFile, dstFile);
+        }
       }
     } catch (_) {}
   }

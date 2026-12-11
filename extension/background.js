@@ -31,12 +31,26 @@ function isMediaStreamUrl(rawUrlStr) {
   if (lower.includes('ttwstatic.com') || lower.includes('tiktok_web_login_static') || lower.includes('playback1.mp4')) return false;
   if (/(serving-sys\.|eyeblaster\.|flashtalking\.|adriver\.ru|adfox\.ru|betweendigital\.|buzzoola\.|videonow\.ru|pladform\.ru|MoeVideo|imasdk\.googleapis\.com|2mdn\.net)/i.test(lower)) return false;
 
-  // Ignore segments (.ts, .m4s), DASH init segments (init-*.mp4), audio-only HLS sub-playlists (audio-*.m3u8), images, scripts, tracking, and googlevideo ranges
+  // Ignore segments (.ts, .m4s), DASH init segments (init-*.mp4), audio-only HLS sub-playlists (audio-*.m3u8 / *_audio.m3u8), images, scripts, tracking, and googlevideo ranges
   if (/\.(ts|m4s|aac|vtt|srt|jpg|jpeg|png|gif|webp|svg|js|css|woff2?)(\?|$)/i.test(lower)) return false;
   if (/\/(init|seg|segment|chunk|frag|part)[-_][^/]*\.(mp4|webm|m4s)(\?|$)/i.test(lower)) return false;
-  if (/\/(audio[-_][^/]*\.m3u8|playlist_a\.m3u8)(\?|$)/i.test(lower)) return false;
+  if (/(\/audio[-_][^/]*\.m3u8|[_-]audio\.m3u8(\?|$)|\/playlist_a\.m3u8)/i.test(lower)) return false;
   if (/[?&]st=audio\b/i.test(lower)) return false;
   if (lower.includes('googlevideo.com/videoplayback') && lower.includes('range=')) return false;
+  // Filter Facebook / Instagram separate DASH audio-only MP4 tracks (m78 or efg base64 audio-only tag)
+  if (lower.includes('fbcdn.net') || lower.includes('cdninstagram.com')) {
+    if (/\/m78\//i.test(lower)) return false;
+    try {
+      const u = new URL(urlStr);
+      const efg = u.searchParams.get('efg');
+      if (efg) {
+        const decoded = atob(decodeURIComponent(efg).replace(/-/g, '+').replace(/_/g, '/')).toLowerCase();
+        if (/(audio|heaac|aac|opus)/i.test(decoded) && !/(video|h264|avc|vp9|av01|hevc|dash_vp9|dash_h264|progressive)/i.test(decoded)) {
+          return false;
+        }
+      }
+    } catch (_) {}
+  }
   if (lower.includes('json_preview=1') || lower.includes('vh-canvas-converted')) return false;
   if (
     lower.includes('mc.yandex.ru') ||
@@ -594,6 +608,103 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return;
     }
 
+    if (message.type === 'COPY_IMAGE_CLIPBOARD') {
+      const res = await runOneShotNative({
+        action: 'copy_image_clipboard',
+        requestId: String(Date.now()),
+        base64Png: message.base64Png || ''
+      });
+      sendResponse(res);
+      return;
+    }
+
+    if (message.type === 'CAPTURE_SCREENSHOT') {
+      const streamCandidates = collectTabStreams(tabId, message.extraStreams, message.url);
+      const allUrlsForCookies = [message.url, message.videoSrc, ...streamCandidates.map((c) => c.url)];
+      const cookiesTxt = await getCookiesTxtForUrls(allUrlsForCookies);
+
+      const res = await runOneShotNative({
+        action: 'capture_screenshot',
+        requestId: String(Date.now()),
+        url: message.url,
+        videoSrc: message.videoSrc || '',
+        streamCandidates,
+        cookiesTxt,
+        userAgent: message.userAgent || '',
+        height: Number(message.height) || 1080,
+        currentTime: Number(message.currentTime) || 0,
+        title: message.title || 'screenshot'
+      });
+      sendResponse(res);
+      return;
+    }
+
+    if (message.type === 'SAVE_SCREENSHOT') {
+      if (activePorts.has(tabId)) {
+        try { activePorts.get(tabId).disconnect(); } catch (_) {}
+        activePorts.delete(tabId);
+      }
+
+      let port;
+      try {
+        port = chrome.runtime.connectNative(HOST_NAME);
+      } catch (err) {
+        sendResponse({ ok: false, error: err.message });
+        return;
+      }
+
+      activePorts.set(tabId, port);
+      port.onMessage.addListener(async (hostMsg) => {
+        if (hostMsg.type === 'ready_for_chrome_download') {
+          try {
+            const downloadId = await chrome.downloads.download({
+              url: hostMsg.downloadUrl,
+              saveAs: true
+            });
+            pendingChromeDownloads.set(downloadId, {
+              tabId,
+              port,
+              fileName: hostMsg.fileName
+            });
+          } catch (err) {
+            if (tabId) {
+              try {
+                await chrome.tabs.sendMessage(tabId, {
+                  type: 'DOWNLOAD_EVENT',
+                  event: { type: 'error', error: `Chrome save error: ${err.message}` }
+                });
+              } catch (_) {}
+            }
+            try { port.disconnect(); } catch (_) {}
+            activePorts.delete(tabId);
+          }
+          return;
+        }
+        if (tabId) {
+          try {
+            await chrome.tabs.sendMessage(tabId, { type: 'DOWNLOAD_EVENT', event: hostMsg });
+          } catch (_) {}
+        }
+        if (hostMsg.type === 'error' || hostMsg.type === 'cancelled') {
+          try { port.disconnect(); } catch (_) {}
+          activePorts.delete(tabId);
+        }
+      });
+
+      port.postMessage({
+        action: 'save_screenshot',
+        requestId: String(Date.now()),
+        base64Png: message.base64Png || '',
+        cachedFilePath: message.cachedFilePath || '',
+        title: message.title || 'screenshot',
+        height: Number(message.height) || 1080,
+        currentTime: Number(message.currentTime) || 0
+      });
+
+      sendResponse({ ok: true });
+      return;
+    }
+
     if (message.type === 'START_DOWNLOAD') {
       if (activePorts.has(tabId)) {
         try { activePorts.get(tabId).disconnect(); } catch (_) {}
@@ -721,6 +832,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         audioOnly: message.audioOnly,
         isLive: Boolean(message.isLive),
         preciseCut: message.preciseCut,
+        crop: message.crop || null,
         cookiesTxt,
         userAgent: message.userAgent || ''
       });

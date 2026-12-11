@@ -11,7 +11,7 @@
   appearance: none !important;
   -webkit-appearance: none !important;
   margin: 0 !important;
-  height: auto !important;
+  height: auto;
   min-height: 0 !important;
   line-height: 1.2 !important;
   font-family: inherit !important;
@@ -46,18 +46,18 @@
   bottom: auto;
   margin: 0 !important;
   padding: 0 !important;
-  width: 388px !important;
-  background: rgba(18, 19, 24, 0.98) !important;
-  backdrop-filter: blur(18px) !important;
-  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  width: 368px !important;
+  background: rgba(18, 19, 24, 0.97) !important;
+  backdrop-filter: blur(20px) !important;
+  border: 1px solid rgba(255, 255, 255, 0.11) !important;
   border-radius: 16px !important;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.04) !important;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.04) inset !important;
   color: #f3f4f6 !important;
   font-size: 13px !important;
   z-index: 2147483647 !important;
   pointer-events: auto !important;
   user-select: none !important;
-  overflow: hidden !important;
+  overflow: visible !important;
   transition: opacity 0.15s ease, transform 0.15s ease;
 }
 
@@ -65,7 +65,9 @@
 #vc-clipper-panel .vc-hidden,
 #vc-clipper-panel.vc-hidden,
 #vc-native-markers.vc-hidden,
-#vc-video-highlight.vc-hidden {
+#vc-video-highlight.vc-hidden,
+#vc-crop-overlay.vc-hidden,
+#vc-flash-overlay.vc-hidden {
   display: none !important;
 }
 
@@ -102,11 +104,13 @@
 }
 
 .vc-header-actions {
+  position: relative !important;
   display: flex !important;
   align-items: center !important;
-  gap: 6px !important;
+  gap: 3px !important;
 }
 
+.vc-icon-btn,
 .vc-close-btn {
   display: inline-flex !important;
   align-items: center !important;
@@ -118,445 +122,243 @@
   border: 1px solid transparent !important;
   color: #9ca3af !important;
   cursor: pointer !important;
-  border-radius: 7px !important;
+  border-radius: 8px !important;
   flex-shrink: 0 !important;
   transition: all 0.15s ease;
+}
+
+.vc-icon-btn svg,
+.vc-close-btn svg {
+  width: 14px !important;
+  height: 14px !important;
+  display: block !important;
+  pointer-events: none !important;
 }
 
 .vc-close-btn svg {
   width: 12px !important;
   height: 12px !important;
-  display: block !important;
-  pointer-events: none !important;
 }
 
+.vc-icon-btn:hover,
+.vc-icon-btn.vc-active,
 .vc-close-btn:hover {
-  background: rgba(255, 255, 255, 0.08) !important;
+  background: rgba(255, 255, 255, 0.09) !important;
   color: #ffffff !important;
 }
 
+/* Settings Popover in Header */
+.vc-settings-popover {
+  position: absolute !important;
+  top: 34px !important;
+  right: 0 !important;
+  width: 204px !important;
+  background: rgba(22, 24, 31, 0.99) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  border-radius: 12px !important;
+  padding: 9px 10px !important;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.78) !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 8px !important;
+  z-index: 20 !important;
+}
+
+.vc-pop-row {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+}
+
+.vc-pop-label {
+  font-size: 11.5px !important;
+  font-weight: 500 !important;
+  color: #9ca3af !important;
+}
+
 .vc-body {
-  padding: 8px 14px 13px 14px !important;
+  padding: 8px 14px 12px 14px !important;
   display: flex !important;
   flex-direction: column !important;
   gap: 10px !important;
 }
 
-/* Mode Tabs (Full Video vs Cut Fragment) */
+/* Mode Row: Grouped [Full | Fragment] pill + Separate Shot button */
+.vc-mode-row {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+}
+
 .vc-mode-tabs {
+  flex: 1 1 auto !important;
   display: grid !important;
   grid-template-columns: 1fr 1fr !important;
-  gap: 6px !important;
-  background: rgba(0, 0, 0, 0.45) !important;
+  gap: 4px !important;
+  background: rgba(255, 255, 255, 0.05) !important;
   padding: 4px !important;
-  border-radius: 10px !important;
-  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  border-radius: 999px !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
 }
 
 .vc-mode-tab {
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
-  gap: 6px !important;
+  gap: 5px !important;
   background: transparent !important;
   border: 1px solid transparent !important;
   color: #9ca3af !important;
-  font-size: 12.5px !important;
+  font-size: 12px !important;
   font-weight: 600 !important;
   line-height: 1.2 !important;
-  padding: 7px 6px !important;
-  border-radius: 7px !important;
+  padding: 6.5px 8px !important;
+  border-radius: 999px !important;
+  white-space: nowrap !important;
   cursor: pointer !important;
-  transition: all 0.15s;
+  transition: all 0.15s ease;
+}
+
+.vc-mode-tab svg {
+  width: 13px !important;
+  height: 13px !important;
+  flex-shrink: 0 !important;
+  display: block !important;
+  pointer-events: none !important;
 }
 
 .vc-mode-tab:hover {
   color: #ffffff !important;
-  background: rgba(255, 255, 255, 0.05) !important;
+  background: rgba(255, 255, 255, 0.07) !important;
 }
 
 .vc-mode-tab.vc-active {
   background: linear-gradient(135deg, #ef4444, #dc2626) !important;
   border-color: rgba(248, 113, 113, 0.45) !important;
   color: #ffffff !important;
-  box-shadow: 0 2px 10px rgba(220, 38, 38, 0.4) !important;
+  box-shadow: 0 2px 10px rgba(239, 68, 68, 0.38) !important;
 }
 
-/* Advanced View Top Section (Video Title + Duration / Fragment Controls + Qualities Header) */
-.vc-advanced-top {
-  display: flex !important;
-  flex-direction: column !important;
-  gap: 10px !important;
-}
-
-.vc-video-title {
-  font-size: 12px !important;
-  font-weight: 500 !important;
-  color: #f3f4f6 !important;
-  white-space: nowrap !important;
-  overflow: hidden !important;
-  text-overflow: ellipsis !important;
-  background: rgba(255, 255, 255, 0.04) !important;
-  padding: 7px 10px !important;
-  border-radius: 8px !important;
-  border: 1px solid rgba(255, 255, 255, 0.08) !important;
-}
-
-.vc-video-title.vc-no-video {
-  color: #f87171 !important;
-  background: rgba(239, 68, 68, 0.14) !important;
-  border-color: rgba(239, 68, 68, 0.5) !important;
-  font-weight: 600 !important;
-}
-
-/* Fragment & Duration Section */
-.vc-fragment-box {
-  background: rgba(255, 255, 255, 0.03) !important;
-  border: 1px solid rgba(255, 255, 255, 0.07) !important;
-  border-radius: 10px !important;
-  padding: 7px 10px !important;
-  display: flex !important;
-  flex-direction: column !important;
-  gap: 0 !important;
-  transition: background 0.22s ease, border-color 0.22s ease, padding 0.22s ease;
-}
-
-.vc-fragment-box.vc-expanded {
-  background: rgba(255, 255, 255, 0.035) !important;
-  border: 1px solid rgba(255, 255, 255, 0.09) !important;
-  padding: 9px 10px 10px 10px !important;
-}
-
-.vc-frag-summary {
-  display: flex !important;
-  align-items: center !important;
-  justify-content: space-between !important;
-  min-height: 20px !important;
-  padding-bottom: 8px !important;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
-  font-size: 12px !important;
-  font-weight: 600 !important;
-  color: #e5e7eb !important;
-}
-
-.vc-frag-summary.vc-full-mode {
-  padding-bottom: 0 !important;
-  border-bottom-color: transparent !important;
-}
-
-.vc-duration-text {
-  font-size: 12px !important;
-  font-weight: 600 !important;
-  color: #d1d5db !important;
-  font-variant-numeric: tabular-nums !important;
-}
-
-.vc-duration-edit-wrap {
-  display: flex !important;
-  align-items: center !important;
-  gap: 6px !important;
-}
-
-.vc-duration-label {
-  font-size: 12px !important;
-  font-weight: 600 !important;
-  color: #d1d5db !important;
-}
-
-.vc-time-input {
-  width: 78px !important;
-  flex-shrink: 0 !important;
-  background: rgba(0, 0, 0, 0.55) !important;
-  border: 1px solid rgba(255, 255, 255, 0.16) !important;
-  border-radius: 6px !important;
-  color: #ffffff !important;
-  font-size: 12px !important;
-  font-weight: 600 !important;
-  font-variant-numeric: tabular-nums !important;
-  padding: 4px 6px !important;
-  text-align: center !important;
-  box-shadow: none !important;
-  transition: border-color 0.15s, background 0.15s;
-}
-
-.vc-time-input:focus {
-  outline: none !important;
-  border-color: rgba(74, 222, 128, 0.7) !important;
-  background: rgba(0, 0, 0, 0.75) !important;
-  color: #ffffff !important;
-}
-
-.vc-duration-input {
-  width: 78px !important;
-}
-
-.vc-lock-btn {
-  padding: 4px 7px !important;
-  font-size: 12px !important;
-  background: rgba(255, 255, 255, 0.08) !important;
+/* Separate Standalone Shot Button (shutter hover glow even when active) */
+.vc-shot-btn {
+  flex: 0 0 auto !important;
+  padding: 9px 14px !important;
+  background: rgba(255, 255, 255, 0.06) !important;
   border: 1px solid rgba(255, 255, 255, 0.14) !important;
-  border-radius: 6px !important;
-  cursor: pointer !important;
-  line-height: 1 !important;
-  transition: all 0.15s;
-}
-
-.vc-lock-btn:hover {
-  background: rgba(255, 255, 255, 0.15) !important;
-  border-color: rgba(255, 255, 255, 0.28) !important;
-}
-
-.vc-lock-btn.vc-locked {
-  background: rgba(239, 68, 68, 0.28) !important;
-  border-color: #f87171 !important;
-  box-shadow: 0 0 8px rgba(239, 68, 68, 0.35) !important;
-}
-
-/* Smooth accordion wrapper for Start/End fragment controls */
-.vc-time-collapse {
-  display: grid !important;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  margin-top: 0 !important;
-  pointer-events: none;
-  transition:
-    grid-template-rows 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 0.2s ease,
-    margin-top 0.24s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.vc-time-collapse.vc-open {
-  grid-template-rows: 1fr;
-  opacity: 1;
-  margin-top: 9px !important;
-  pointer-events: auto;
-}
-
-.vc-time-rows-wrap {
-  overflow: hidden !important;
-  min-height: 0 !important;
-  display: flex !important;
-  flex-direction: column !important;
-  gap: 8px !important;
-}
-
-.vc-time-row {
-  display: flex !important;
-  align-items: center !important;
-  justify-content: space-between !important;
-  gap: 4px !important;
-  width: 100% !important;
-}
-
-.vc-time-label {
-  display: flex !important;
-  align-items: center !important;
-  gap: 5px !important;
-  font-weight: 600 !important;
-  font-size: 12px !important;
-  color: #e5e7eb !important;
-  width: 52px !important;
-  flex-shrink: 0 !important;
-}
-
-.vc-dot-green {
-  width: 8px !important;
-  height: 8px !important;
-  border-radius: 50% !important;
-  background: #22c55e !important;
-  box-shadow: 0 0 6px #22c55e !important;
-  flex-shrink: 0 !important;
-}
-
-.vc-dot-red {
-  width: 8px !important;
-  height: 8px !important;
-  border-radius: 50% !important;
-  background: #ef4444 !important;
-  box-shadow: 0 0 6px #ef4444 !important;
-  flex-shrink: 0 !important;
-}
-
-.vc-step-group {
-  display: flex !important;
-  align-items: center !important;
-  gap: 3px !important;
-  flex-shrink: 0 !important;
-}
-
-.vc-mini-btn {
-  background: rgba(255, 255, 255, 0.07) !important;
-  border: 1px solid rgba(255, 255, 255, 0.12) !important;
-  color: #e5e7eb !important;
-  font-size: 10.5px !important;
-  font-weight: 600 !important;
-  padding: 4px 5px !important;
-  border-radius: 5px !important;
-  cursor: pointer !important;
-  white-space: nowrap !important;
-  line-height: 1.1 !important;
-  transition: all 0.12s;
-}
-
-.vc-mini-btn:hover {
-  background: rgba(255, 255, 255, 0.15) !important;
-  border-color: rgba(255, 255, 255, 0.28) !important;
-  color: #ffffff !important;
-}
-
-.vc-pin-btn {
-  padding: 4px 5px !important;
-  background: rgba(255, 255, 255, 0.09) !important;
-  border-color: rgba(255, 255, 255, 0.16) !important;
-}
-
-.vc-pin-btn:hover {
-  background: rgba(34, 197, 94, 0.25) !important;
-  border-color: rgba(74, 222, 128, 0.5) !important;
-}
-
-.vc-preview-btn {
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  gap: 4px !important;
-  background: linear-gradient(135deg, #16a34a, #15803d) !important;
-  border: 1px solid rgba(74, 222, 128, 0.45) !important;
-  color: #ffffff !important;
-  font-size: 11.5px !important;
-  font-weight: 700 !important;
-  padding: 5px 10px !important;
-  border-radius: 7px !important;
-  cursor: pointer !important;
-  box-shadow: 0 2px 10px rgba(22, 163, 74, 0.35) !important;
-  transition: transform 0.1s, filter 0.15s;
-}
-
-.vc-preview-btn:hover {
-  filter: brightness(1.08);
-  color: #ffffff !important;
-}
-
-/* Available Qualities Section Header (shown in Advanced View) */
-.vc-section-header {
-  display: flex !important;
-  align-items: center !important;
-  justify-content: space-between !important;
-  font-size: 12px !important;
-  font-weight: 600 !important;
   color: #d1d5db !important;
 }
 
-.vc-refresh-formats-btn {
-  display: inline-flex !important;
-  align-items: center !important;
-  gap: 4px !important;
-  background: transparent !important;
-  border: none !important;
-  color: #9ca3af !important;
-  font-size: 11.5px !important;
-  font-weight: 600 !important;
-  cursor: pointer !important;
-  padding: 0 !important;
-  box-shadow: none !important;
-  transition: color 0.15s;
-}
-
-.vc-refresh-formats-btn:hover {
+.vc-shot-btn:hover {
+  background: rgba(255, 255, 255, 0.16) !important;
+  border-color: rgba(255, 255, 255, 0.45) !important;
   color: #ffffff !important;
-  background: transparent !important;
+  box-shadow: 0 0 14px rgba(255, 255, 255, 0.24) !important;
+  transform: translateY(-0.5px);
 }
 
-/* 4-Column Horizontal Quality Grid */
+.vc-shot-btn.vc-active:hover {
+  background: linear-gradient(135deg, #f87171, #ef4444) !important;
+  border-color: rgba(255, 255, 255, 0.65) !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 18px rgba(248, 113, 113, 0.85), inset 0 0 0 1px rgba(255, 255, 255, 0.35) !important;
+  filter: brightness(1.1);
+  transform: translateY(-0.5px);
+}
+
+.vc-shot-btn:active {
+  transform: scale(0.96) !important;
+}
+
+/* Top Video Info (Title + Duration in Full / Frame in Shot when More options is open) */
+.vc-video-info-top {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 4px !important;
+  padding: 2px 2px 2px 2px !important;
+}
+
+/* Equal-Sized 5-Column Quality Grid (including inline Refresh button) */
 .vc-quality-grid {
   display: grid !important;
-  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
-  gap: 6px !important;
+  grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+  gap: 5px !important;
 }
 
 .vc-quality-item {
-  display: flex !important;
+  display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
-  gap: 5px !important;
-  background: rgba(255, 255, 255, 0.04) !important;
+  width: 100% !important;
+  height: 31px !important;
+  background: rgba(255, 255, 255, 0.055) !important;
   border: 1px solid rgba(255, 255, 255, 0.1) !important;
-  border-radius: 9px !important;
-  padding: 8px 5px !important;
+  border-radius: 8px !important;
+  padding: 0 4px !important;
   cursor: pointer !important;
   transition: all 0.14s ease;
 }
 
 .vc-quality-item:hover {
-  background: rgba(255, 255, 255, 0.09) !important;
-  border-color: rgba(255, 255, 255, 0.22) !important;
+  background: rgba(255, 255, 255, 0.12) !important;
+  border-color: rgba(255, 255, 255, 0.24) !important;
 }
 
 .vc-q-name {
   font-weight: 700 !important;
-  font-size: 12.5px !important;
-  color: #d1d5db !important;
-  letter-spacing: 0.1px !important;
+  font-size: 12px !important;
+  color: #e5e7eb !important;
+  letter-spacing: 0.05px !important;
   white-space: nowrap !important;
 }
 
-.vc-q-badge {
-  font-size: 9.5px !important;
-  font-weight: 700 !important;
-  padding: 1.5px 4px !important;
-  border-radius: 4px !important;
-  text-transform: uppercase !important;
-  letter-spacing: 0.2px !important;
-  line-height: 1.1 !important;
-  flex-shrink: 0 !important;
-}
-
-.vc-badge-mp4 {
-  background: rgba(34, 197, 94, 0.2) !important;
-  color: #86efac !important;
-  border: 1px solid rgba(34, 197, 94, 0.35) !important;
-}
-
-.vc-badge-mkv {
-  background: rgba(239, 68, 68, 0.2) !important;
-  color: #fca5a5 !important;
-  border: 1px solid rgba(239, 68, 68, 0.35) !important;
-}
-
-.vc-badge-mp3 {
-  background: rgba(239, 68, 68, 0.24) !important;
-  color: #fca5a5 !important;
-  border: 1px solid rgba(239, 68, 68, 0.4) !important;
-}
-
-.vc-quality-item.vc-q-audio {
-  background: rgba(220, 38, 38, 0.14) !important;
-  border-color: rgba(239, 68, 68, 0.32) !important;
-}
-
-.vc-quality-item.vc-q-audio .vc-q-name {
-  color: #fca5a5 !important;
-}
-
-.vc-quality-item.vc-q-audio:hover {
-  background: rgba(220, 38, 38, 0.22) !important;
-  border-color: rgba(248, 113, 113, 0.5) !important;
-}
-
 .vc-quality-item.vc-selected {
-  background: rgba(22, 163, 74, 0.22) !important;
-  border: 1.5px solid #22c55e !important;
-  box-shadow: 0 0 12px rgba(34, 197, 94, 0.2) !important;
+  background: rgba(34, 197, 94, 0.2) !important;
+  border: 1px solid rgba(34, 197, 94, 0.8) !important;
+  box-shadow: 0 0 10px rgba(34, 197, 94, 0.18) !important;
 }
 
 .vc-quality-item.vc-selected .vc-q-name {
   color: #ffffff !important;
 }
 
-.vc-quality-item.vc-q-audio.vc-selected {
-  background: rgba(220, 38, 38, 0.26) !important;
-  border: 1.5px solid #f87171 !important;
-  box-shadow: 0 0 12px rgba(239, 68, 68, 0.25) !important;
+.vc-refresh-formats-btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 100% !important;
+  height: 31px !important;
+  padding: 0 4px !important;
+  border-radius: 8px !important;
+  background: rgba(59, 130, 246, 0.16) !important;
+  border: 1px solid rgba(96, 165, 250, 0.42) !important;
+  color: #93c5fd !important;
+  cursor: pointer !important;
+  transition: all 0.15s ease;
+}
+
+.vc-refresh-formats-btn svg {
+  width: 15px !important;
+  height: 15px !important;
+  display: block !important;
+  pointer-events: none !important;
+}
+
+.vc-refresh-formats-btn:hover {
+  color: #ffffff !important;
+  background: rgba(59, 130, 246, 0.28) !important;
+  border-color: rgba(147, 197, 253, 0.65) !important;
+  box-shadow: 0 0 10px rgba(59, 130, 246, 0.28) !important;
+}
+
+.vc-refresh-formats-btn.vc-spinning {
+  opacity: 0.6 !important;
+}
+
+.vc-refresh-formats-btn.vc-done {
+  color: #4ade80 !important;
+  border-color: rgba(74, 222, 128, 0.5) !important;
+  background: rgba(34, 197, 94, 0.18) !important;
 }
 
 /* Primary Download Button */
@@ -564,25 +366,33 @@
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
-  gap: 6px !important;
+  gap: 7px !important;
   width: 100% !important;
-  background: linear-gradient(135deg, #16a34a, #15803d) !important;
-  border: 1px solid rgba(74, 222, 128, 0.4) !important;
+  background: linear-gradient(135deg, #22c55e, #16a34a) !important;
+  border: 1px solid rgba(74, 222, 128, 0.35) !important;
   color: #ffffff !important;
   font-size: 13.5px !important;
   font-weight: 700 !important;
   line-height: 1.2 !important;
-  letter-spacing: 0.2px !important;
-  padding: 11px 14px !important;
-  border-radius: 10px !important;
+  letter-spacing: 0.15px !important;
+  padding: 10px 14px !important;
+  border-radius: 11px !important;
   cursor: pointer !important;
-  box-shadow: 0 4px 16px rgba(22, 163, 74, 0.35) !important;
+  box-shadow: 0 4px 16px rgba(22, 163, 74, 0.32) !important;
   transition: transform 0.1s, filter 0.15s, box-shadow 0.15s;
 }
 
+.vc-download-btn svg {
+  width: 15px !important;
+  height: 15px !important;
+  flex-shrink: 0 !important;
+  display: block !important;
+  pointer-events: none !important;
+}
+
 .vc-download-btn:hover {
-  filter: brightness(1.08);
-  box-shadow: 0 6px 20px rgba(34, 197, 94, 0.5) !important;
+  filter: brightness(1.07);
+  box-shadow: 0 6px 20px rgba(34, 197, 94, 0.46) !important;
 }
 
 .vc-download-btn:active {
@@ -595,6 +405,245 @@
   color: #9ca3af !important;
   box-shadow: none !important;
   cursor: not-allowed !important;
+}
+
+/* Collapsible More Options Drawer (Below Download Button — Clean Borderless Minimalism) */
+.vc-advanced-top {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 9px !important;
+  padding-top: 10px !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.08) !important;
+}
+
+.vc-video-title {
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  color: #9ca3af !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  background: transparent !important;
+  padding: 0 1px !important;
+  border: none !important;
+}
+
+.vc-video-title.vc-no-video {
+  color: #f87171 !important;
+  font-weight: 600 !important;
+}
+
+/* Full/Shot Info Row (Duration / Frame) & Fragment Controls — No Heavy Boxes */
+.vc-fragment-box {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 8px !important;
+  background: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+}
+
+.vc-frag-summary {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  min-height: 20px !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  color: #d1d5db !important;
+}
+
+.vc-duration-text {
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  color: #e5e7eb !important;
+  font-variant-numeric: tabular-nums !important;
+}
+
+.vc-duration-edit-wrap {
+  display: flex !important;
+  align-items: center !important;
+  gap: 5px !important;
+  /* Exact alignment: right edge of lock button matches right edge of [<] buttons below (5 + 78 + 5 + 28 + 5 + 28 = 149px) */
+  width: calc(100% - 149px) !important;
+  flex-shrink: 0 !important;
+}
+
+.vc-duration-label {
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  color: #9ca3af !important;
+  width: 58px !important;
+  flex-shrink: 0 !important;
+}
+
+.vc-time-input {
+  width: 78px !important;
+  height: 28px !important;
+  flex-shrink: 0 !important;
+  background: rgba(0, 0, 0, 0.45) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  border-radius: 7px !important;
+  color: #ffffff !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  font-variant-numeric: tabular-nums !important;
+  padding: 0 6px !important;
+  text-align: center !important;
+  box-shadow: none !important;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.vc-time-input:focus {
+  outline: none !important;
+  border-color: rgba(239, 68, 68, 0.75) !important;
+  background: rgba(0, 0, 0, 0.72) !important;
+  color: #ffffff !important;
+}
+
+.vc-duration-input {
+  flex: 1 1 auto !important;
+  width: auto !important;
+  min-width: 78px !important;
+  height: 28px !important;
+}
+
+/* Unified 28x28 Square Icon Buttons (Lock, Frame Step, Pin, Crop Reset) */
+.vc-lock-btn,
+.vc-step-btn,
+.vc-pin-btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 28px !important;
+  height: 28px !important;
+  padding: 0 !important;
+  flex-shrink: 0 !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  color: #d1d5db !important;
+  border-radius: 7px !important;
+  cursor: pointer !important;
+  transition: all 0.14s ease;
+}
+
+.vc-lock-btn svg,
+.vc-step-btn svg,
+.vc-pin-btn svg {
+  width: 13px !important;
+  height: 13px !important;
+  display: block !important;
+  pointer-events: none !important;
+}
+
+.vc-lock-btn:hover,
+.vc-step-btn:hover,
+.vc-pin-btn:hover {
+  background: rgba(255, 255, 255, 0.14) !important;
+  border-color: rgba(255, 255, 255, 0.25) !important;
+  color: #ffffff !important;
+}
+
+.vc-lock-btn.vc-locked {
+  background: rgba(239, 68, 68, 0.22) !important;
+  border-color: rgba(248, 113, 113, 0.65) !important;
+  color: #fca5a5 !important;
+}
+
+.vc-time-collapse {
+  display: grid !important;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+  transition: grid-template-rows 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+}
+
+.vc-time-collapse.vc-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.vc-time-rows-wrap {
+  overflow: hidden !important;
+  min-height: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 6px !important;
+}
+
+.vc-time-row {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  width: 100% !important;
+}
+
+.vc-time-label {
+  display: flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  font-weight: 600 !important;
+  font-size: 12px !important;
+  color: #d1d5db !important;
+  width: 58px !important;
+  flex-shrink: 0 !important;
+}
+
+.vc-dot-green {
+  width: 7px !important;
+  height: 7px !important;
+  border-radius: 50% !important;
+  background: #22c55e !important;
+  box-shadow: 0 0 6px rgba(34, 197, 94, 0.7) !important;
+  flex-shrink: 0 !important;
+}
+
+.vc-dot-red {
+  width: 7px !important;
+  height: 7px !important;
+  border-radius: 50% !important;
+  background: #ef4444 !important;
+  box-shadow: 0 0 6px rgba(239, 68, 68, 0.7) !important;
+  flex-shrink: 0 !important;
+}
+
+.vc-time-controls {
+  display: flex !important;
+  align-items: center !important;
+  gap: 5px !important;
+  margin-left: auto !important;
+}
+
+.vc-pin-btn:hover {
+  background: rgba(34, 197, 94, 0.18) !important;
+  border-color: rgba(74, 222, 128, 0.45) !important;
+  color: #86efac !important;
+}
+
+.vc-preview-btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 5px !important;
+  height: 28px !important;
+  padding: 0 11px !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  color: #e5e7eb !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  border-radius: 7px !important;
+  cursor: pointer !important;
+  transition: all 0.14s ease;
+}
+
+.vc-preview-btn:hover {
+  background: rgba(255, 255, 255, 0.14) !important;
+  border-color: rgba(255, 255, 255, 0.25) !important;
+  color: #ffffff !important;
 }
 
 /* Progress Box */
@@ -1161,4 +1210,353 @@
   background: rgba(185, 28, 28, 0.95);
   color: #ffffff;
   border: 1px solid #f87171;
+}
+
+/* ============================================================================
+   COMPACT CROP TOGGLE BUTTON + RESOLUTION INPUTS (INSIDE MORE OPTIONS)
+   ============================================================================ */
+.vc-crop-size-row {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 6px !important;
+  padding-top: 4px !important;
+  background: transparent !important;
+  border: none !important;
+}
+
+.vc-crop-toggle-btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 5px !important;
+  flex: 0 0 auto !important;
+  height: 28px !important;
+  padding: 0 11px !important;
+  border-radius: 7px !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  color: #e5e7eb !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  white-space: nowrap !important;
+  cursor: pointer !important;
+  transition: all 0.14s ease;
+}
+
+.vc-crop-toggle-btn svg {
+  width: 13px !important;
+  height: 13px !important;
+  flex-shrink: 0 !important;
+  display: block !important;
+  pointer-events: none !important;
+}
+
+.vc-crop-toggle-btn:hover {
+  background: rgba(255, 255, 255, 0.14) !important;
+  border-color: rgba(255, 255, 255, 0.25) !important;
+  color: #ffffff !important;
+}
+
+.vc-crop-toggle-btn.vc-crop-on {
+  background: linear-gradient(135deg, #ef4444, #b91c1c) !important;
+  border-color: rgba(248, 113, 113, 0.7) !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 10px rgba(239, 68, 68, 0.35) !important;
+}
+
+.vc-crop-inputs-wrap {
+  display: flex !important;
+  align-items: center !important;
+  gap: 5px !important;
+}
+
+.vc-crop-dim-group {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+}
+
+.vc-crop-dim-tag {
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  color: #9ca3af !important;
+}
+
+.vc-crop-input {
+  width: 58px !important;
+  height: 28px !important;
+  background: rgba(0, 0, 0, 0.45) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  border-radius: 7px !important;
+  color: #ffffff !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  font-variant-numeric: tabular-nums !important;
+  padding: 0 4px !important;
+  text-align: center !important;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.vc-crop-input:focus {
+  border-color: rgba(239, 68, 68, 0.8) !important;
+  background: rgba(0, 0, 0, 0.78) !important;
+}
+
+.vc-crop-input::-webkit-inner-spin-button,
+.vc-crop-input::-webkit-outer-spin-button {
+  -webkit-appearance: none !important;
+  margin: 0 !important;
+}
+
+.vc-crop-x {
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  color: #6b7280 !important;
+}
+
+.vc-crop-px {
+  font-size: 10.5px !important;
+  font-weight: 600 !important;
+  color: #6b7280 !important;
+}
+
+.vc-crop-reset-btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 28px !important;
+  height: 28px !important;
+  padding: 0 !important;
+  flex-shrink: 0 !important;
+  border-radius: 7px !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  color: #d1d5db !important;
+  cursor: pointer !important;
+  transition: all 0.14s ease;
+}
+
+.vc-crop-reset-btn svg {
+  width: 13px !important;
+  height: 13px !important;
+  display: block !important;
+  pointer-events: none !important;
+}
+
+.vc-crop-reset-btn:hover {
+  background: rgba(255, 255, 255, 0.14) !important;
+  border-color: rgba(255, 255, 255, 0.25) !important;
+  color: #ffffff !important;
+}
+
+.vc-crop-reset-btn.vc-crop-active {
+  background: rgba(239, 68, 68, 0.22) !important;
+  border-color: rgba(248, 113, 113, 0.65) !important;
+  color: #fca5a5 !important;
+}
+
+/* ============================================================================
+   INTERACTIVE RED CROP FRAME OVERLAY ON VIDEO (CUT FRAGMENT MODE)
+   ============================================================================ */
+#vc-crop-overlay {
+  position: fixed !important;
+  left: 0;
+  top: 0;
+  right: auto !important;
+  bottom: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  background: transparent !important;
+  overflow: visible !important;
+  pointer-events: none !important;
+  z-index: 2147483645 !important;
+  user-select: none !important;
+  box-sizing: border-box !important;
+}
+
+#vc-crop-overlay * {
+  box-sizing: border-box !important;
+}
+
+.vc-crop-mask {
+  position: absolute !important;
+  background: rgba(0, 0, 0, 0.48) !important;
+  pointer-events: none !important;
+  transition: opacity 0.12s ease;
+}
+
+.vc-crop-box {
+  position: absolute !important;
+  border: 1.5px solid #ef4444 !important;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45), 0 0 10px rgba(239, 68, 68, 0.4) !important;
+  background: transparent !important;
+  pointer-events: none !important;
+}
+
+.vc-crop-box.vc-crop-movable {
+  pointer-events: auto !important;
+  cursor: move !important;
+}
+
+.vc-crop-edge {
+  position: absolute !important;
+  background: transparent !important;
+  pointer-events: auto !important;
+  z-index: 2 !important;
+}
+
+.vc-crop-edge-n {
+  top: -5px !important;
+  left: 8px !important;
+  right: 8px !important;
+  height: 10px !important;
+  cursor: ns-resize !important;
+}
+
+.vc-crop-edge-s {
+  bottom: -5px !important;
+  left: 8px !important;
+  right: 8px !important;
+  height: 10px !important;
+  cursor: ns-resize !important;
+}
+
+.vc-crop-edge-w {
+  left: -5px !important;
+  top: 8px !important;
+  bottom: 8px !important;
+  width: 10px !important;
+  cursor: ew-resize !important;
+}
+
+.vc-crop-edge-e {
+  right: -5px !important;
+  top: 8px !important;
+  bottom: 8px !important;
+  width: 10px !important;
+  cursor: ew-resize !important;
+}
+
+.vc-crop-corner {
+  position: absolute !important;
+  width: 12px !important;
+  height: 12px !important;
+  border-radius: 50% !important;
+  background: #ffffff !important;
+  border: 2px solid #ef4444 !important;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.75) !important;
+  pointer-events: auto !important;
+  z-index: 4 !important;
+  transition: transform 0.1s ease;
+}
+
+.vc-crop-corner:hover {
+  transform: scale(1.22);
+}
+
+.vc-crop-corner-nw {
+  top: -6px !important;
+  left: -6px !important;
+  cursor: nwse-resize !important;
+}
+
+.vc-crop-corner-ne {
+  top: -6px !important;
+  right: -6px !important;
+  cursor: nesw-resize !important;
+}
+
+.vc-crop-corner-sw {
+  bottom: -6px !important;
+  left: -6px !important;
+  cursor: nesw-resize !important;
+}
+
+.vc-crop-corner-se {
+  bottom: -6px !important;
+  right: -6px !important;
+  cursor: nwse-resize !important;
+}
+
+/* ============================================================================
+   CAMERA SHUTTER WHITE FLASH + TOAST OVERLAY FOR SCREENSHOT MODE
+   ============================================================================ */
+@keyframes vcCameraFlash {
+  0% {
+    opacity: 0.92;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes vcShotToast {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -44%) scale(0.95);
+  }
+  12% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  82% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -54%) scale(0.97);
+  }
+}
+
+#vc-flash-overlay {
+  position: fixed !important;
+  left: 0;
+  top: 0;
+  right: auto !important;
+  bottom: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  pointer-events: none !important;
+  z-index: 2147483647 !important;
+  overflow: hidden !important;
+  border-radius: 6px !important;
+}
+
+.vc-flash-white {
+  position: absolute !important;
+  inset: 0 !important;
+  background: #ffffff !important;
+  opacity: 0;
+  pointer-events: none !important;
+}
+
+.vc-flash-white.vc-flashing {
+  animation: vcCameraFlash 0.34s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
+}
+
+.vc-flash-toast {
+  position: absolute !important;
+  left: 50% !important;
+  top: 50% !important;
+  transform: translate(-50%, -50%);
+  padding: 8px 16px !important;
+  border-radius: 999px !important;
+  background: rgba(15, 17, 22, 0.88) !important;
+  border: 1px solid rgba(74, 222, 128, 0.55) !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.7) !important;
+  color: #ffffff !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  white-space: nowrap !important;
+  pointer-events: none !important;
+  opacity: 0;
+}
+
+.vc-flash-toast.vc-toast-show {
+  animation: vcShotToast 1.9s ease forwards !important;
 }
