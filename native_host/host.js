@@ -66,8 +66,13 @@ process.stdin.on('data', (chunk) => {
 });
 
 process.stdin.on('end', () => {
+  const hadActiveProc = Boolean(activeProc && activeProc.pid);
   cleanupAll();
-  process.exit(0);
+  if (hadActiveProc) {
+    setTimeout(() => process.exit(0), 600);
+  } else {
+    process.exit(0);
+  }
 });
 
 function findYtDlp() {
@@ -109,6 +114,54 @@ function setAutoUpdateEnabled(enabled) {
     fs.writeFileSync(SETTINGS_FILE, JSON.stringify(data, null, 2), 'utf8');
   } catch (_) {}
 }
+
+function getLastSaveDir() {
+  try {
+    if (fs.existsSync(SETTINGS_FILE)) {
+      const data = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
+      if (data && typeof data.lastSaveDir === 'string' && data.lastSaveDir.trim() && fs.existsSync(data.lastSaveDir)) {
+        return data.lastSaveDir;
+      }
+    }
+  } catch (_) {}
+  const dlDir = path.join(os.homedir(), 'Downloads');
+  if (fs.existsSync(dlDir)) return dlDir;
+  return os.homedir();
+}
+
+function setLastSaveDir(dirPath) {
+  try {
+    if (!dirPath || typeof dirPath !== 'string') return;
+    let data = {};
+    if (fs.existsSync(SETTINGS_FILE)) {
+      try { data = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) || {}; } catch (_) {}
+    }
+    data.lastSaveDir = dirPath;
+    fs.mkdirSync(publicSafeDir, { recursive: true });
+    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(data, null, 2), 'utf8');
+  } catch (_) {}
+}
+
+// One-time startup sweep for orphaned temp/part files older than 30 minutes in C:\Users\Public\HellDownloader\temp
+function sweepOrphanedTempFiles() {
+  try {
+    const tmpDir = getAsciiTempDir();
+    if (!fs.existsSync(tmpDir)) return;
+    const cutoff = Date.now() - 30 * 60 * 1000;
+    const entries = fs.readdirSync(tmpDir);
+    for (const name of entries) {
+      if (!/^(vc_stage_|vc_full_|vc_unscaled_|vc_uncropped_|vc_cookies_|vc_shot_save_|vc_clip_|\.hd_tmp_)/i.test(name)) continue;
+      const fullPath = path.join(tmpDir, name);
+      try {
+        const st = fs.statSync(fullPath);
+        if (st.isFile() && st.mtimeMs < cutoff) {
+          fs.unlinkSync(fullPath);
+        }
+      } catch (_) {}
+    }
+  } catch (_) {}
+}
+sweepOrphanedTempFiles();
 
 function fetchHttpsText(urlStr) {
   return new Promise((resolve) => {
@@ -418,32 +471,206 @@ let activeProc = null;
 let activeTempCookie = null;
 let activeTempVideo = null;
 let activeTempFullVideo = null;
+let activeWorkDir = null;
+let activeStagePrefix = null;
 let activeServer = null;
 let downloadGeneration = 0;
 
+function deleteMatchingTempFiles(dirPath, prefix) {
+  if (!dirPath || !prefix) return;
+  try {
+    if (!fs.existsSync(dirPath)) return;
+    const entries = fs.readdirSync(dirPath);
+    for (const name of entries) {
+      if (name.startsWith(prefix)) {
+        try { fs.unlinkSync(path.join(dirPath, name)); } catch (_) {}
+      }
+    }
+  } catch (_) {}
+}
+
 function cleanupAll() {
   downloadGeneration++;
+  const killedProc = Boolean(activeProc && activeProc.pid);
   if (activeProc && activeProc.pid) {
     try {
       execFileSync('taskkill.exe', ['/PID', String(activeProc.pid), '/T', '/F'], { stdio: 'ignore' });
     } catch (_) {}
     activeProc = null;
   }
-  if (activeTempCookie && fs.existsSync(activeTempCookie)) {
-    try { fs.unlinkSync(activeTempCookie); } catch (_) {}
-    activeTempCookie = null;
-  }
   if (activeServer) {
     try { activeServer.close(); } catch (_) {}
     activeServer = null;
   }
-  if (activeTempFullVideo && fs.existsSync(activeTempFullVideo)) {
-    try { fs.unlinkSync(activeTempFullVideo); } catch (_) {}
-    activeTempFullVideo = null;
+
+  const cookieToDel = activeTempCookie;
+  const fullToDel = activeTempFullVideo;
+  const videoToDel = activeTempVideo;
+  const dirToClean = activeWorkDir;
+  const prefixToClean = activeStagePrefix;
+  const videoBasePrefix = videoToDel ? path.basename(videoToDel).replace(/\.[^.]+$/, '') : null;
+  const videoDir = videoToDel ? path.dirname(videoToDel) : null;
+
+  activeTempCookie = null;
+  activeTempFullVideo = null;
+  activeTempVideo = null;
+  activeWorkDir = null;
+  activeStagePrefix = null;
+
+  const doDelete = () => {
+    for (const f of [cookieToDel, fullToDel, videoToDel]) {
+      if (f) {
+        try { if (fs.existsSync(f)) fs.unlinkSync(f); } catch (_) {}
+      }
+    }
+    if (dirToClean && prefixToClean) {
+      deleteMatchingTempFiles(dirToClean, prefixToClean);
+    }
+    if (videoDir && videoBasePrefix && /^(vc_stage_|\.hd_tmp_)/i.test(videoBasePrefix)) {
+      deleteMatchingTempFiles(videoDir, videoBasePrefix);
+    }
+  };
+
+  doDelete();
+  if (killedProc) {
+    // Windows may hold file locks on .part files for ~100-300ms after taskkill; retry cleanly
+    setTimeout(doDelete, 450);
   }
-  if (activeTempVideo && fs.existsSync(activeTempVideo)) {
-    try { fs.unlinkSync(activeTempVideo); } catch (_) {}
-    activeTempVideo = null;
+}
+
+function pickSavePathWindows(defaultFileName, ext) {
+  return new Promise((resolve) => {
+    const initialDir = getLastSaveDir();
+    const extLower = String(ext || 'mp4').toLowerCase();
+    let filter = 'All Files (*.*)|*.*';
+    if (extLower === 'mp4') filter = 'MP4 Video (*.mp4)|*.mp4|All Files (*.*)|*.*';
+    else if (extLower === 'mkv') filter = 'MKV Video (*.mkv)|*.mkv|MP4 Video (*.mp4)|*.mp4|All Files (*.*)|*.*';
+    else if (extLower === 'mp3') filter = 'MP3 Audio (*.mp3)|*.mp3|All Files (*.*)|*.*';
+    else if (extLower === 'png') filter = 'PNG Image (*.png)|*.png|All Files (*.*)|*.*';
+
+    const escPs = (s) => String(s || '').replace(/'/g, "''");
+    const psScript = [
+      "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+      "Add-Type -AssemblyName System.Windows.Forms",
+      'Add-Type -TypeDefinition \'using System; using System.Runtime.InteropServices; public class HdDpi { [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value); [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); }\' -ErrorAction SilentlyContinue',
+      "try { if (-not [HdDpi]::SetProcessDpiAwarenessContext([IntPtr](-4))) { [HdDpi]::SetProcessDPIAware() | Out-Null } } catch { try { [HdDpi]::SetProcessDPIAware() | Out-Null } catch {} }",
+      "[System.Windows.Forms.Application]::EnableVisualStyles()",
+      "try { [System.Windows.Forms.Application]::SetCompatibleTextRenderingDefault($false) } catch {}",
+      "$owner = New-Object System.Windows.Forms.Form",
+      "$owner.TopMost = $true",
+      "$owner.ShowInTaskbar = $false",
+      "$owner.ShowIcon = $false",
+      "$owner.WindowState = [System.Windows.Forms.FormWindowState]::Normal",
+      "$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual",
+      "$owner.Location = New-Object System.Drawing.Point(-32000, -32000)",
+      "$owner.Size = New-Object System.Drawing.Size(1, 1)",
+      "$owner.Opacity = 0",
+      "$owner.Show()",
+      "$owner.Activate()",
+      "$dlg = New-Object System.Windows.Forms.SaveFileDialog",
+      "$dlg.Title = 'HellDownloader - Save As'",
+      `$dlg.InitialDirectory = '${escPs(initialDir)}'`,
+      `$dlg.FileName = '${escPs(defaultFileName)}'`,
+      `$dlg.DefaultExt = '${escPs(extLower)}'`,
+      "$dlg.AddExtension = $true",
+      "$dlg.OverwritePrompt = $true",
+      `$dlg.Filter = '${escPs(filter)}'`,
+      "$res = $dlg.ShowDialog($owner)",
+      "$owner.Close()",
+      "$owner.Dispose()",
+      "if ($res -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($dlg.FileName) }"
+    ].join('; ');
+
+    const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
+    const proc = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-STA', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded],
+      { windowsHide: true }
+    );
+    activeProc = proc;
+    let out = '';
+    proc.stdout.on('data', (d) => { out += d.toString('utf8'); });
+    proc.on('close', () => {
+      if (activeProc === proc) activeProc = null;
+      const chosen = out.trim();
+      if (chosen) {
+        setLastSaveDir(path.dirname(chosen));
+      }
+      resolve(chosen || null);
+    });
+    proc.on('error', () => {
+      if (activeProc === proc) activeProc = null;
+      resolve(null);
+    });
+  });
+}
+
+function probeVideoQualityTier(ffmpegDir, filePath) {
+  return new Promise((resolve) => {
+    try {
+      const ffmpegExe = path.join(ffmpegDir, 'ffmpeg.exe');
+      if (!fs.existsSync(ffmpegExe) || !fs.existsSync(filePath)) {
+        resolve(0);
+        return;
+      }
+      const proc = spawn(ffmpegExe, ['-hide_banner', '-i', filePath], { windowsHide: true });
+      let stderr = '';
+      proc.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
+      proc.on('close', () => {
+        const videoLine = stderr.split(/\r?\n/).find((l) => /Stream\s+#\d+:\d+.*Video:/i.test(l));
+        if (!videoLine) {
+          resolve(0);
+          return;
+        }
+        const m = videoLine.match(/,\s*(\d{2,5})x(\d{2,5})(?:[\s,\[]|$)/);
+        if (!m) {
+          resolve(0);
+          return;
+        }
+        const w = Number(m[1]) || 0;
+        const h = Number(m[2]) || 0;
+        const shortSide = Math.min(w, h);
+        const longSide = Math.max(w, h);
+        // Handle ultra-wide cinematic videos (e.g. 3840x1608 is 4K/2160p, 1920x804 is 1080p)
+        let effective = shortSide;
+        if (longSide >= 3700) effective = Math.max(effective, 2160);
+        else if (longSide >= 2450) effective = Math.max(effective, 1440);
+        else if (longSide >= 1850) effective = Math.max(effective, 1080);
+        else if (longSide >= 1220) effective = Math.max(effective, 720);
+        const TIERS = [144, 240, 360, 480, 540, 720, 1080, 1440, 2160, 4320];
+        let best = TIERS[0];
+        let bestDiff = Infinity;
+        for (const t of TIERS) {
+          const diff = Math.abs(t - effective);
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            best = t;
+          }
+        }
+        resolve(best);
+      });
+      proc.on('error', () => resolve(0));
+    } catch (_) {
+      resolve(0);
+    }
+  });
+}
+
+function moveFileReplacing(srcPath, dstPath) {
+  try {
+    if (fs.existsSync(dstPath)) {
+      fs.unlinkSync(dstPath);
+    }
+  } catch (_) {}
+  try {
+    fs.renameSync(srcPath, dstPath);
+  } catch (err) {
+    if (err && err.code === 'EXDEV') {
+      fs.copyFileSync(srcPath, dstPath);
+      try { fs.unlinkSync(srcPath); } catch (_) {}
+    } else {
+      throw err;
+    }
   }
 }
 
@@ -1094,6 +1321,38 @@ async function handleMessage(msg) {
     return;
   }
 
+  if (action === 'reveal_file') {
+    try {
+      const targetPath = typeof msg.filePath === 'string' ? msg.filePath.trim().replace(/\//g, '\\') : '';
+      if (targetPath && fs.existsSync(targetPath)) {
+        const safePath = targetPath.replace(/"/g, '');
+        const p = spawn('explorer.exe', [`/select,"${safePath}"`], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: false,
+          windowsVerbatimArguments: true
+        });
+        p.unref();
+        sendMessage({ requestId, type: 'reveal_result', ok: true });
+      } else if (targetPath && fs.existsSync(path.dirname(targetPath))) {
+        const safeDir = path.dirname(targetPath).replace(/"/g, '');
+        const p = spawn('explorer.exe', [`"${safeDir}"`], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: false,
+          windowsVerbatimArguments: true
+        });
+        p.unref();
+        sendMessage({ requestId, type: 'reveal_result', ok: true });
+      } else {
+        sendMessage({ requestId, type: 'reveal_result', ok: false, error: 'File not found' });
+      }
+    } catch (err) {
+      sendMessage({ requestId, type: 'reveal_result', ok: false, error: err.message });
+    }
+    return;
+  }
+
   if (action === 'get_formats') {
     const ytdlp = findYtDlp();
     const ffmpegDir = findFfmpegDir();
@@ -1289,30 +1548,40 @@ async function handleMessage(msg) {
 
   if (action === 'save_screenshot') {
     cleanupAll();
+    const myGen = ++downloadGeneration;
     try {
       const cleanTitle = sanitizeFileName(msg.title || 'screenshot');
       const timeTag = formatTimeForFilename(Number(msg.currentTime) || 0);
       const qualityTag = `${Number(msg.height) || 1080}p`;
       const defaultFileName = `${cleanTitle}_[${timeTag}]_[${qualityTag}].png`;
-      const tempPngPath = path.join(getAsciiTempDir(), `vc_shot_save_${Date.now()}.png`);
 
-      if (msg.cachedFilePath && typeof msg.cachedFilePath === 'string' && msg.cachedFilePath.startsWith(getAsciiTempDir()) && fs.existsSync(msg.cachedFilePath)) {
-        fs.copyFileSync(msg.cachedFilePath, tempPngPath);
-      } else if (msg.base64Png && typeof msg.base64Png === 'string') {
-        const b64 = msg.base64Png.replace(/^data:image\/png;base64,/i, '');
-        fs.writeFileSync(tempPngPath, Buffer.from(b64, 'base64'));
-      } else {
+      const hasCached = Boolean(msg.cachedFilePath && typeof msg.cachedFilePath === 'string' && msg.cachedFilePath.startsWith(getAsciiTempDir()) && fs.existsSync(msg.cachedFilePath));
+      const hasBase64 = Boolean(msg.base64Png && typeof msg.base64Png === 'string');
+      if (!hasCached && !hasBase64) {
         sendMessage({ requestId, type: 'error', error: 'No screenshot available to save' });
         return;
       }
 
-      activeTempVideo = tempPngPath;
-      const localUrl = await serveFileForChromeDownload(tempPngPath, defaultFileName, 'png');
+      sendMessage({ requestId, type: 'progress', percent: 15, stage: 'Choose where to save...' });
+      const chosenPath = await pickSavePathWindows(defaultFileName, 'png');
+      if (myGen !== downloadGeneration) return;
+      if (!chosenPath) {
+        sendMessage({ requestId, type: 'cancelled', message: 'Save cancelled' });
+        return;
+      }
+
+      if (hasCached) {
+        fs.copyFileSync(msg.cachedFilePath, chosenPath);
+      } else {
+        const b64 = msg.base64Png.replace(/^data:image\/png;base64,/i, '');
+        fs.writeFileSync(chosenPath, Buffer.from(b64, 'base64'));
+      }
+
       sendMessage({
         requestId,
-        type: 'ready_for_chrome_download',
-        downloadUrl: localUrl,
-        fileName: defaultFileName
+        type: 'complete',
+        savedFilePath: chosenPath,
+        fileName: path.basename(chosenPath)
       });
     } catch (err) {
       cleanupAll();
@@ -1530,7 +1799,31 @@ async function handleMessage(msg) {
       : '';
     const defaultFileName = `${cleanTitle}${rangeTag}_[${qualityTag}].${ext}`;
 
-    const tempVideoPath = path.join(getAsciiTempDir(), `vc_stage_${Date.now()}.${ext}`);
+    // Ask the user where to save BEFORE starting download so temporary files stage directly on the target drive
+    sendMessage({
+      requestId,
+      type: 'progress',
+      percent: 1,
+      stage: 'Choose where to save...'
+    });
+    const chosenSavePath = await pickSavePathWindows(defaultFileName, ext);
+    if (myGen !== downloadGeneration) return;
+    if (!chosenSavePath) {
+      sendMessage({ requestId, type: 'cancelled', message: 'Save cancelled' });
+      return;
+    }
+
+    // Stage all temporary yt-dlp/ffmpeg files directly inside the chosen destination folder (avoiding C: drive exhaustion)
+    let workDir = path.dirname(chosenSavePath);
+    try {
+      fs.accessSync(workDir, fs.constants.W_OK);
+    } catch (_) {
+      workDir = getAsciiTempDir();
+    }
+    const stagePrefix = `.hd_tmp_${Date.now()}`;
+    const tempVideoPath = path.join(workDir, `${stagePrefix}.${ext}`);
+    activeWorkDir = workDir;
+    activeStagePrefix = stagePrefix;
     activeTempVideo = tempVideoPath;
     const hasCookies = Boolean(msg.cookiesTxt && typeof msg.cookiesTxt === 'string' && msg.cookiesTxt.trim());
 
@@ -1842,6 +2135,7 @@ async function handleMessage(msg) {
       };
 
       let isTestingFormats = false;
+      let isMerging = false;
 
       const parseOutput = (chunkStr) => {
         const lines = chunkStr.split(/\r?\n/);
@@ -1880,8 +2174,24 @@ async function handleMessage(msg) {
             }
           }
 
+          if (line.includes('[Merger]') || line.includes('Merging formats into') || line.includes('[ExtractAudio]') || line.includes('[Fixup')) {
+            clearFfmpegStallWatchdog();
+            isMerging = true;
+            const mergeStage = isFallbackFull
+              ? 'Preparing local fragment cut...'
+              : (line.includes('[ExtractAudio]') ? 'Extracting MP3 audio...' : `Merging video & audio (.${ext.toUpperCase()})...`);
+            sendMessage({
+              requestId,
+              type: 'progress',
+              percent: isFallbackFull ? 88 : 98,
+              stage: mergeStage
+            });
+            continue;
+          }
+
           const pctMatch = line.match(/\[download\]\s+(\d+(?:\.\d+)?)%/);
           if (pctMatch) {
+            if (isMerging) continue;
             resetFfmpegStallWatchdog(18000);
             const rawPct = parseFloat(pctMatch[1]);
             const scaledPct = isFallbackFull ? Math.round(rawPct * 0.85) : rawPct;
@@ -1919,16 +2229,6 @@ async function handleMessage(msg) {
               stage: `Cutting fragment: ${pct}% (${curClock} / ${totClock})`
             });
             continue;
-          }
-
-          if (line.includes('[Merger]') || line.includes('[ExtractAudio]') || line.includes('[Fixup')) {
-            clearFfmpegStallWatchdog();
-            sendMessage({
-              requestId,
-              type: 'progress',
-              percent: isFallbackFull ? 88 : 98,
-              stage: isFallbackFull ? 'Preparing local fragment cut...' : `Merging into .${ext.toUpperCase()}...`
-            });
           }
 
           if (/n challenge solving failed|Signature extraction failed/i.test(line)) {
@@ -1982,7 +2282,7 @@ async function handleMessage(msg) {
       // For YouTube Shorts in Cut Fragment mode (or direct single-stream URLs needing resolution scaling in fragment mode),
       // downloading the full clip and cutting locally via ffmpeg is faster and avoids network demuxer stalls
       if ((isYtShort || shouldScaleSingleStream) && isFragment && endTime > startTime) {
-        const tempFullPath = path.join(getAsciiTempDir(), `vc_full_${Date.now()}.${ext}`);
+        const tempFullPath = path.join(workDir, `${stagePrefix}_full.${ext}`);
         activeTempFullVideo = tempFullPath;
         try {
           let fullArgs = buildYtDlpArgs(targetUrl, useCookies, referer, true, tempFullPath, proxyUrl, null, customHeaders);
@@ -2048,7 +2348,7 @@ async function handleMessage(msg) {
       if (code !== 0 && isFragment && endTime > startTime && hadFfmpegNetworkError && (!isYt || isYtShort) && myGen === downloadGeneration) {
         logDebug(`Direct --download-sections failed with network/ffmpeg error on ${targetUrl}; falling back to full download + local ffmpeg cut`);
         errorLines = [];
-        const tempFullPath = path.join(getAsciiTempDir(), `vc_full_${Date.now()}.${ext}`);
+        const tempFullPath = path.join(workDir, `${stagePrefix}_full.${ext}`);
         activeTempFullVideo = tempFullPath;
         try {
           const fullArgs = buildYtDlpArgs(targetUrl, useCookies, referer, true, tempFullPath, proxyUrl, isYt ? 'web_embedded,ios,web_safari,tv,default' : null, customHeaders);
@@ -2074,7 +2374,7 @@ async function handleMessage(msg) {
 
       // If full-video download came from a single-resolution direct stream (e.g. TikTok CDN) and user selected a lower resolution (e.g. 540p or 720p), scale locally
       if (code === 0 && !isFragment && shouldScaleSingleStream && isValidOutputFile(tempVideoPath) && myGen === downloadGeneration) {
-        const tempUnscaledPath = path.join(getAsciiTempDir(), `vc_unscaled_${Date.now()}.${ext}`);
+        const tempUnscaledPath = path.join(workDir, `${stagePrefix}_unscaled.${ext}`);
         try {
           fs.renameSync(tempVideoPath, tempUnscaledPath);
           const scaleCode = await runLocalFfmpegScale(tempUnscaledPath, tempVideoPath);
@@ -2214,7 +2514,7 @@ async function handleMessage(msg) {
 
     if (exitCode === 0 && isValidOutputFile(tempVideoPath)) {
       if (activeCrop && myGen === downloadGeneration) {
-        const tempUncroppedPath = path.join(getAsciiTempDir(), `vc_uncropped_${Date.now()}.${ext}`);
+        const tempUncroppedPath = path.join(workDir, `${stagePrefix}_uncropped.${ext}`);
         try {
           fs.renameSync(tempVideoPath, tempUncroppedPath);
           const cropCode = await runLocalFfmpegCrop(tempUncroppedPath, tempVideoPath, activeCrop);
@@ -2239,19 +2539,32 @@ async function handleMessage(msg) {
       if (myGen !== downloadGeneration) return;
 
       try {
-        const localUrl = await serveFileForChromeDownload(tempVideoPath, defaultFileName, ext);
+        const actualHeight = (!audioOnly && !activeCrop)
+          ? await probeVideoQualityTier(ffmpegDir, tempVideoPath)
+          : 0;
+        if (myGen !== downloadGeneration) return;
+
+        moveFileReplacing(tempVideoPath, chosenSavePath);
+        activeTempVideo = null;
+        deleteMatchingTempFiles(workDir, stagePrefix);
+        activeWorkDir = null;
+        activeStagePrefix = null;
+
         sendMessage({
           requestId,
-          type: 'ready_for_chrome_download',
-          downloadUrl: localUrl,
-          fileName: defaultFileName
+          type: 'complete',
+          savedFilePath: chosenSavePath,
+          fileName: path.basename(chosenSavePath),
+          requestedHeight: audioOnly ? 0 : height,
+          actualHeight: actualHeight || 0,
+          cropped: Boolean(activeCrop)
         });
       } catch (err) {
         cleanupAll();
         sendMessage({
           requestId,
           type: 'error',
-          error: `Failed to hand file to Chrome: ${err.message}`
+          error: `Failed to save final file: ${err.message}`
         });
       }
     } else {
@@ -2260,8 +2573,8 @@ async function handleMessage(msg) {
       let errText = finalErrors.join('\n') || 'Could not download video stream (make sure video playback has started)';
       if (/getaddrinfo failed|Failed to resolve/i.test(errText)) {
         errText = 'System DNS blocked this domain for external apps. Please enable a system-wide VPN or set Windows DNS to 8.8.8.8 / 1.1.1.1.';
-      } else if (isYouTubeUrl(msg.url) && /(Read timed out|Connection timed out|HTTPSConnectionPool)/i.test(errText)) {
-        errText = 'YouTube connection timed out. Browser proxy extensions only work inside Chrome — please enable a system-wide VPN or Zapret to download.';
+      } else if (isYouTubeUrl(msg.url) && /(Read timed out|Connection timed out|HTTPSConnectionPool|UNEXPECTED_EOF_WHILE_READING|SSLError|EOF occurred in violation of protocol|ConnectionResetError|RemoteDisconnected|WinError 10054)/i.test(errText)) {
+        errText = 'YouTube connection failed or timed out. Browser proxy extensions or QUIC-only Zapret rules only work inside Chrome — please enable a system-wide VPN or a TCP-compatible Zapret strategy.';
       } else if (/HTTP Error 403:\s*Forbidden/i.test(errText) && /(stravers\.live|userplay\.live|allplay|token_movie=)/i.test(`${msg.url || ''} ${errText}`)) {
         errText = 'This embedded player protects its stream with one-time session tokens (403 Forbidden). Try switching to another player on the page (e.g. Player 1 / Kodik / CVH).';
       }

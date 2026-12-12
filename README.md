@@ -33,7 +33,7 @@
   <p>
     <a href="https://github.com/ArkadyYum/HellDownloader/releases/latest/download/HellDownloader_Setup.zip"><b>Download Installer</b></a> &nbsp;·&nbsp;
     <a href="#-1-click-download--installation-takes-1-minute"><b>Installation Guide</b></a> &nbsp;·&nbsp;
-    <a href="#-whats-new-in-v13"><b>What's New (v1.3)</b></a> &nbsp;·&nbsp;
+    <a href="#-whats-new-in-v131"><b>What's New (v1.3.1)</b></a> &nbsp;·&nbsp;
     <a href="https://github.com/ArkadyYum/HellDownloader/discussions/1"><b>💬 Discussions & Feedback</b></a> &nbsp;·&nbsp;
     <a href="https://github.com/ArkadyYum/HellDownloader/issues"><b>Report Bug</b></a> &nbsp;·&nbsp;
     <a href="https://www.donationalerts.com/r/yumarkady"><b>Donate</b></a>
@@ -67,14 +67,17 @@
 
 ---
 
-## 🆕 What's New in v1.3
+## 🆕 What's New in v1.3.1
 
+* **💾 Save Location Picker Before Download & Direct-to-Drive Staging:** Clicking **`Download`** (or **`Download PNG`**) now immediately opens a crisp HiDPI native Windows **Save As** dialog before downloading starts (remembering your last folder). Temporary `yt-dlp`/`ffmpeg` chunks are written directly into your chosen folder — zero `C:` drive bloat, no double file copy, and instant **`Show in Folder`** in Explorer.
+* **🧹 Bulletproof `.part` / Temp Cleanup & Clear Merge Status:** Cancelling a download now reliably wipes all temporary `.part` / `.hd_tmp_*` files (with a delayed retry after `taskkill`), startup automatically sweeps any old orphaned temp files from `C:\Users\Public\HellDownloader\temp`, and the progress bar now clearly displays **`Merging video & audio...`** instead of stalling at `97%`.
+* **🔍 Honest Actual-Resolution Detection & Clearer YouTube Network Hints:** Verifies the downloaded file's actual resolution via FFmpeg and reports it honestly if YouTube served a lower tier (e.g. `1080p` max on age-restricted videos), plus detects TLS/SSL resets (`UNEXPECTED_EOF_WHILE_READING`, `SSLError`, `ConnectionResetError`) with a clear hint about system-wide VPNs and TCP-compatible Zapret strategies.
 * **🆕 Instant Full-Res Screenshot (`Shot` Mode):** New standalone **`Shot`** button captures the current frame at the selected resolution (up to 4K), triggers a silent camera flash, copies it straight to your Windows clipboard (`📸 Screenshot copied to clipboard`), and lets you save a clean lossless PNG (`Download (2160 PNG)`) with zero player UI overlays.
 * **🆕 Interactive Visual Area Crop (`Crop`):** New **`Crop`** toggle inside `Fragment` → `More options` places a draggable red crop frame with 4 corner handles over the video, live `W × H px` readout synced to the chosen quality, and automatic FFmpeg spatial cropping on download.
 * **✨ Redesigned Minimalist UI:** Cleaner `368px` layout with grouped `Full | Fragment` + standalone `Shot` controls, unified 5-column equal-sized quality grid with inline **`↻`** refresh button, header **`⚙️`** settings popover (`Hotkey` + `Auto-update`), and aligned `More options` / `Hide options` drawer with 1-frame steppers (`‹` / `›`).
 * **🎯 YouTube & VK Video Timeline Fixes:** Fixed vertical alignment of `S` / `E` markers on YouTube's updated 2026 progress bar, distinguished chapter clicks from playhead drags (so dragging the YouTube scrubber no longer overwrites your custom `S`/`E` range), and fixed VK Video `4:3` timeline alignment & Shadow DOM player detection.
 * **🌐 Facebook, Instagram, Pinterest & Rutube Fixes:** Filtered out audio-only DASH/HLS streams on Facebook (Issue `#2`), Instagram Home Feed, and Pinterest (`_audio.m3u8`), added deep post/reel link extraction, and improved Rutube stderr logging.
-* **⚙️ Reliable `yt-dlp` Auto-Updates & Clearer Network Hints:** Fixed detached background `yt-dlp -U` updates (so browser port close never interrupts updates), prevented `register.js` from downgrading newer binaries, improved Split-Tunnel VPN cookie fallback order, and added a clear English diagnostic hint when YouTube connections time out.
+* **⚙️ Reliable `yt-dlp` Auto-Updates:** Detached background `yt-dlp -U` updates (so browser port close never interrupts updates), prevented `register.js` from downgrading newer binaries, and improved Split-Tunnel VPN cookie fallback order.
 
 ---
 

@@ -1594,6 +1594,7 @@
   let isDownloading = false;
   let isPreviewingLoop = false;
   let lastDownloadId = null;
+  let lastSavedFilePath = null;
   let lastDownloadError = '';
   const DONATE_URL = 'https://www.donationalerts.com/r/yumarkady';
 
@@ -4761,6 +4762,7 @@
       if (isDownloading) return;
       isDownloading = true;
       lastDownloadId = null;
+      lastSavedFilePath = null;
 
       const dlBtn = byId('vc-download-btn');
       const progBox = byId('vc-progress-box');
@@ -4881,9 +4883,10 @@
     });
 
     byId('vc-reveal-btn')?.addEventListener('click', async () => {
-      if (lastDownloadId === null) return;
+      if (!lastSavedFilePath && lastDownloadId === null) return;
       await chrome.runtime.sendMessage({
         type: 'REVEAL_FILE',
+        filePath: lastSavedFilePath,
         downloadId: lastDownloadId
       });
     });
@@ -5472,18 +5475,23 @@
         progStatus.textContent = ev.stage || `Downloading: ${ev.percent}%`;
       } else if (ev.type === 'complete') {
         isDownloading = false;
-        lastDownloadId = ev.downloadId;
+        lastDownloadId = ev.downloadId !== undefined ? ev.downloadId : null;
+        lastSavedFilePath = ev.savedFilePath || null;
         lastDownloadError = '';
         if (dlBtn) dlBtn.disabled = false;
         if (progFill) progFill.style.width = '100%';
         const mediaLabel = mode === 'screenshot' ? 'Screenshot' : (selectedQuality?.audioOnly ? 'Audio' : 'Video');
-        progStatus.textContent = `✅ ${mediaLabel} successfully downloaded`;
+        if (mode !== 'screenshot' && !ev.cropped && ev.actualHeight && ev.requestedHeight && ev.actualHeight < ev.requestedHeight) {
+          progStatus.textContent = `✅ Video saved as ${ev.actualHeight}p (max available)`;
+        } else {
+          progStatus.textContent = `✅ ${mediaLabel} successfully downloaded`;
+        }
         revealBtn?.classList.remove('vc-hidden');
         cancelBtn?.classList.add('vc-hidden');
         progActions?.classList.add('vc-hidden');
         byId('vc-post-download-wrap')?.classList.remove('vc-hidden');
       } else if (ev.type === 'cancelled') {
-        if (!isDownloading && lastDownloadId !== null) return;
+        if (!isDownloading && (lastDownloadId !== null || lastSavedFilePath)) return;
         isDownloading = false;
         if (dlBtn) dlBtn.disabled = false;
         if (progFill) progFill.style.width = '0%';

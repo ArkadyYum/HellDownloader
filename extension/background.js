@@ -565,7 +565,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     if (message.type === 'REVEAL_FILE') {
-      if (message.downloadId !== undefined && message.downloadId !== null) {
+      if (message.filePath && typeof message.filePath === 'string') {
+        await runOneShotNative({
+          action: 'reveal_file',
+          requestId: String(Date.now()),
+          filePath: message.filePath
+        });
+      } else if (message.downloadId !== undefined && message.downloadId !== null) {
         chrome.downloads.show(Number(message.downloadId));
       }
       sendResponse({ ok: true });
@@ -685,7 +691,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             await chrome.tabs.sendMessage(tabId, { type: 'DOWNLOAD_EVENT', event: hostMsg });
           } catch (_) {}
         }
-        if (hostMsg.type === 'error' || hostMsg.type === 'cancelled') {
+        if (hostMsg.type === 'complete' || hostMsg.type === 'error' || hostMsg.type === 'cancelled') {
           try { port.disconnect(); } catch (_) {}
           activePorts.delete(tabId);
         }
@@ -789,7 +795,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           } catch (_) {}
         }
 
-        if (hostMsg.type === 'error' || hostMsg.type === 'cancelled') {
+        if (hostMsg.type === 'complete' || hostMsg.type === 'error' || hostMsg.type === 'cancelled') {
           try { port.disconnect(); } catch (_) {}
           activePorts.delete(tabId);
         }
