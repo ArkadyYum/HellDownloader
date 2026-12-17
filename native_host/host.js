@@ -10,6 +10,7 @@ const { spawn, execFileSync } = require('child_process');
 
 const hostDir = __dirname;
 const publicSafeDir = path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'HellDownloader');
+const userPrivateDir = path.join(process.env.LOCALAPPDATA || os.homedir(), 'HellDownloader');
 const logPath = path.join(hostDir, 'debug.log');
 
 // Rotate debug.log on startup if larger than 256 KB
@@ -24,6 +25,17 @@ function getAsciiTempDir() {
     const pubTmp = path.join(publicSafeDir, 'temp');
     fs.mkdirSync(pubTmp, { recursive: true });
     return pubTmp;
+  } catch (_) {
+    return os.tmpdir();
+  }
+}
+
+// Private per-user temp folder (%LOCALAPPDATA%\HellDownloader\temp) for sensitive session cookies
+function getPrivateTempDir() {
+  try {
+    const privTmp = path.join(userPrivateDir, 'temp');
+    fs.mkdirSync(privTmp, { recursive: true });
+    return privTmp;
   } catch (_) {
     return os.tmpdir();
   }
@@ -91,75 +103,135 @@ function findYtDlp() {
 
 // Silent 24h auto-updates from official GitHub repository (can be toggled via the Autoupdate checkbox in the UI)
 const GITHUB_REPO = 'ArkadyYum/HellDownloader';
-const SETTINGS_FILE = path.join(publicSafeDir, 'settings.json');
+const LEGACY_SETTINGS_FILE = path.join(publicSafeDir, 'settings.json');
+const SETTINGS_FILE = path.join(userPrivateDir, 'settings.json');
+const HISTORY_FILE = path.join(userPrivateDir, 'history.json');
+const MAX_HISTORY_ITEMS = 30;
 
-function isAutoUpdateEnabled() {
+function readSettingsObject() {
   try {
     if (fs.existsSync(SETTINGS_FILE)) {
-      const data = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
-      if (typeof data.autoUpdate === 'boolean') return data.autoUpdate;
+      return JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) || {};
+    }
+    // One-time transparent migration from legacy public settings.json
+    if (fs.existsSync(LEGACY_SETTINGS_FILE)) {
+      const legacy = JSON.parse(fs.readFileSync(LEGACY_SETTINGS_FILE, 'utf8')) || {};
+      fs.mkdirSync(userPrivateDir, { recursive: true });
+      fs.writeFileSync(SETTINGS_FILE, JSON.stringify(legacy, null, 2), 'utf8');
+      try { fs.unlinkSync(LEGACY_SETTINGS_FILE); } catch (_) {}
+      return legacy;
     }
   } catch (_) {}
-  return true;
+  return {};
 }
 
-function setAutoUpdateEnabled(enabled) {
+function writeSettingsObject(patch) {
   try {
-    let data = {};
-    if (fs.existsSync(SETTINGS_FILE)) {
-      try { data = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) || {}; } catch (_) {}
-    }
-    data.autoUpdate = Boolean(enabled);
-    fs.mkdirSync(publicSafeDir, { recursive: true });
+    const data = { ...readSettingsObject(), ...patch };
+    fs.mkdirSync(userPrivateDir, { recursive: true });
     fs.writeFileSync(SETTINGS_FILE, JSON.stringify(data, null, 2), 'utf8');
   } catch (_) {}
 }
 
+function isAutoUpdateEnabled() {
+  const data = readSettingsObject();
+  if (typeof data.autoUpdate === 'boolean') return data.autoUpdate;
+  return true;
+}
+
+function setAutoUpdateEnabled(enabled) {
+  writeSettingsObject({ autoUpdate: Boolean(enabled) });
+}
+
 function getLastSaveDir() {
-  try {
-    if (fs.existsSync(SETTINGS_FILE)) {
-      const data = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
-      if (data && typeof data.lastSaveDir === 'string' && data.lastSaveDir.trim() && fs.existsSync(data.lastSaveDir)) {
-        return data.lastSaveDir;
-      }
-    }
-  } catch (_) {}
+  const data = readSettingsObject();
+  if (data && typeof data.lastSaveDir === 'string' && data.lastSaveDir.trim() && fs.existsSync(data.lastSaveDir)) {
+    return data.lastSaveDir;
+  }
   const dlDir = path.join(os.homedir(), 'Downloads');
   if (fs.existsSync(dlDir)) return dlDir;
   return os.homedir();
 }
 
 function setLastSaveDir(dirPath) {
+  if (!dirPath || typeof dirPath !== 'string') return;
+  writeSettingsObject({ lastSaveDir: dirPath });
+}
+
+function getLocalAppVersion() {
   try {
-    if (!dirPath || typeof dirPath !== 'string') return;
-    let data = {};
-    if (fs.existsSync(SETTINGS_FILE)) {
-      try { data = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) || {}; } catch (_) {}
+    const localManifestPath = path.join(publicSafeDir, 'extension', 'manifest.json');
+    if (fs.existsSync(localManifestPath)) {
+      return JSON.parse(fs.readFileSync(localManifestPath, 'utf8')).version || '1.3.2';
     }
-    data.lastSaveDir = dirPath;
-    fs.mkdirSync(publicSafeDir, { recursive: true });
-    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(data, null, 2), 'utf8');
+  } catch (_) {}
+  return '1.3.2';
+}
+
+function compareSemver(a, b) {
+  const pa = String(a || '0.0.0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '0.0.0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i++) {
+    const da = pa[i] || 0;
+    const db = pb[i] || 0;
+    if (da > db) return 1;
+    if (da < db) return -1;
+  }
+  return 0;
+}
+
+function readDownloadHistory() {
+  try {
+    if (fs.existsSync(HISTORY_FILE)) {
+      const arr = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8'));
+      if (Array.isArray(arr)) return arr.slice(0, MAX_HISTORY_ITEMS);
+    }
+  } catch (_) {}
+  return [];
+}
+
+function recordDownloadHistory(entry) {
+  try {
+    if (!entry || !entry.filePath) return;
+    const existing = readDownloadHistory().filter((item) => item && item.filePath !== entry.filePath);
+    const nextItem = {
+      id: `dl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      title: String(entry.title || path.basename(entry.filePath)).slice(0, 140),
+      fileName: path.basename(entry.filePath),
+      filePath: entry.filePath,
+      mode: entry.mode || 'full',
+      quality: entry.quality || '',
+      ext: String(entry.ext || path.extname(entry.filePath).replace(/^\./, '')).toLowerCase(),
+      timestamp: Date.now()
+    };
+    existing.unshift(nextItem);
+    if (existing.length > MAX_HISTORY_ITEMS) existing.length = MAX_HISTORY_ITEMS;
+    fs.mkdirSync(userPrivateDir, { recursive: true });
+    fs.writeFileSync(HISTORY_FILE, JSON.stringify(existing, null, 2), 'utf8');
   } catch (_) {}
 }
 
-// One-time startup sweep for orphaned temp/part files older than 30 minutes in C:\Users\Public\HellDownloader\temp
+// One-time startup sweep for orphaned temp/part/cookie files older than 30 minutes in both public and private temp folders
 function sweepOrphanedTempFiles() {
-  try {
-    const tmpDir = getAsciiTempDir();
-    if (!fs.existsSync(tmpDir)) return;
-    const cutoff = Date.now() - 30 * 60 * 1000;
-    const entries = fs.readdirSync(tmpDir);
-    for (const name of entries) {
-      if (!/^(vc_stage_|vc_full_|vc_unscaled_|vc_uncropped_|vc_cookies_|vc_shot_save_|vc_clip_|\.hd_tmp_)/i.test(name)) continue;
-      const fullPath = path.join(tmpDir, name);
-      try {
-        const st = fs.statSync(fullPath);
-        if (st.isFile() && st.mtimeMs < cutoff) {
-          fs.unlinkSync(fullPath);
-        }
-      } catch (_) {}
-    }
-  } catch (_) {}
+  const dirs = [getAsciiTempDir(), getPrivateTempDir()];
+  const cutoff = Date.now() - 30 * 60 * 1000;
+  for (const tmpDir of dirs) {
+    try {
+      if (!fs.existsSync(tmpDir)) continue;
+      const entries = fs.readdirSync(tmpDir);
+      for (const name of entries) {
+        if (!/^(vc_stage_|vc_full_|vc_unscaled_|vc_uncropped_|vc_cookies_|vc_shot_save_|vc_clip_|\.hd_tmp_)/i.test(name)) continue;
+        const fullPath = path.join(tmpDir, name);
+        try {
+          const st = fs.statSync(fullPath);
+          if (st.isFile() && st.mtimeMs < cutoff) {
+            fs.unlinkSync(fullPath);
+          }
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
 }
 sweepOrphanedTempFiles();
 
@@ -183,32 +255,46 @@ function fetchHttpsText(urlStr) {
   });
 }
 
-// Silently auto-update HellDownloader scripts (host.js + extension/*) from GitHub once every 24 hours (only when Autoupdate is enabled)
-async function maybeAutoUpdateFromGitHub() {
-  if (!GITHUB_REPO || !isAutoUpdateEnabled()) return;
+// Auto-update or check-only (when Autoupdate is turned off) against official GitHub repository once every 24h
+async function maybeAutoUpdateFromGitHub(forceManual = false) {
+  if (!GITHUB_REPO) return { ok: false, updated: false, version: getLocalAppVersion() };
+  const autoEnabled = isAutoUpdateEnabled();
   try {
-    const stampFile = path.join(getAsciiTempDir(), 'last_github_update.txt');
+    const stampFile = path.join(getPrivateTempDir(), 'last_github_update.txt');
     const now = Date.now();
-    if (fs.existsSync(stampFile)) {
+    if (!forceManual && fs.existsSync(stampFile)) {
       const last = Number(fs.readFileSync(stampFile, 'utf8').trim()) || 0;
-      if (now - last < 24 * 3600 * 1000) return;
+      if (now - last < 24 * 3600 * 1000) {
+        return { ok: true, updated: false, version: getLocalAppVersion() };
+      }
     }
     const baseRaw = `https://raw.githubusercontent.com/${GITHUB_REPO}/main`;
     const remoteManifestStr = await fetchHttpsText(`${baseRaw}/extension/manifest.json`);
-    if (!remoteManifestStr) return;
+    if (!remoteManifestStr) {
+      return { ok: false, updated: false, version: getLocalAppVersion(), error: 'Could not reach GitHub' };
+    }
     const remoteManifest = JSON.parse(remoteManifestStr);
     const localManifestPath = path.join(publicSafeDir, 'extension', 'manifest.json');
-    let localVer = '0.0.0';
-    if (fs.existsSync(localManifestPath)) {
-      localVer = JSON.parse(fs.readFileSync(localManifestPath, 'utf8')).version || '0.0.0';
-    }
-    if (!remoteManifest.version || remoteManifest.version === localVer) {
+    const localVer = getLocalAppVersion();
+    const remoteVer = remoteManifest.version || '';
+
+    if (!remoteVer || compareSemver(remoteVer, localVer) <= 0) {
       fs.writeFileSync(stampFile, String(now), 'utf8');
-      return;
+      writeSettingsObject({ availableUpdateVersion: '' });
+      return { ok: true, updated: false, version: localVer };
+    }
+
+    // If Auto-update is disabled and this is a background check, NEVER overwrite local files — only flag the update badge
+    if (!autoEnabled && !forceManual) {
+      fs.writeFileSync(stampFile, String(now), 'utf8');
+      writeSettingsObject({ availableUpdateVersion: remoteVer });
+      logDebug(`New HellDownloader version available on GitHub (${localVer} -> ${remoteVer}); auto-update is off, notifying UI`);
+      return { ok: true, updated: false, version: localVer, availableVersion: remoteVer };
     }
 
     const filesToSync = [
       { remote: 'native_host/host.js', local: path.join(publicSafeDir, 'host.js') },
+      { remote: 'native_host/save_dialog.ps1', local: path.join(publicSafeDir, 'save_dialog.ps1') },
       { remote: 'extension/background.js', local: path.join(publicSafeDir, 'extension', 'background.js') },
       { remote: 'extension/content.js', local: path.join(publicSafeDir, 'extension', 'content.js') },
       { remote: 'extension/content.css', local: path.join(publicSafeDir, 'extension', 'content.css') },
@@ -228,9 +314,14 @@ async function maybeAutoUpdateFromGitHub() {
     }
     if (allOk) {
       fs.writeFileSync(stampFile, String(now), 'utf8');
-      logDebug(`Auto-updated HellDownloader from GitHub (${localVer} -> ${remoteManifest.version})`);
+      writeSettingsObject({ availableUpdateVersion: '' });
+      logDebug(`Updated HellDownloader from GitHub (${localVer} -> ${remoteVer})`);
+      return { ok: true, updated: true, version: remoteVer };
     }
-  } catch (_) {}
+    return { ok: false, updated: false, version: localVer, error: 'Partial download failure' };
+  } catch (err) {
+    return { ok: false, updated: false, version: getLocalAppVersion(), error: err.message };
+  }
 }
 
 // Silently auto-update yt-dlp.exe in the background once every 24 hours so users never have to update it manually
@@ -291,7 +382,15 @@ async function ensureFfmpegDir(requestId = null) {
   if (existing) return existing;
   if (ffmpegDownloadPromise) return ffmpegDownloadPromise;
 
-  ffmpegDownloadPromise = new Promise((resolve) => {
+  const runTool = (cmd, args) => new Promise((resolve) => {
+    const p = spawn(cmd, args, { windowsHide: true });
+    p.on('close', (code) => resolve(code === 0));
+    p.on('error', () => resolve(false));
+  });
+
+  ffmpegDownloadPromise = (async () => {
+    const zipPath = path.join(os.tmpdir(), `hd_ffmpeg_auto_${Date.now()}.zip`);
+    const extDir = path.join(os.tmpdir(), `hd_ffmpeg_auto_ext_${Date.now()}`);
     try {
       const targetBinDir = path.join(publicSafeDir, 'bin');
       fs.mkdirSync(targetBinDir, { recursive: true });
@@ -303,38 +402,46 @@ async function ensureFfmpegDir(requestId = null) {
           stage: 'Downloading FFmpeg from GitHub (first-time setup)...'
         });
       }
-      logDebug('ffmpeg.exe missing; auto-downloading portable FFmpeg from GitHub yt-dlp/FFmpeg-Builds...');
-      const psCmd = [
-        '[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12;',
-        "$zip = Join-Path $env:TEMP 'hd_ffmpeg_auto.zip';",
-        "$ext = Join-Path $env:TEMP 'hd_ffmpeg_auto_ext';",
-        "$urls = @('https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip', 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip');",
-        'foreach ($u in $urls) { try { if (Test-Path $zip) { Remove-Item $zip -Force }; Invoke-WebRequest -Uri $u -OutFile $zip -UseBasicParsing; if (Test-Path $zip) { break } } catch {} };',
-        'if (Test-Path $zip) {',
-        '  if (Test-Path $ext) { Remove-Item $ext -Recurse -Force };',
-        '  Expand-Archive -Path $zip -DestinationPath $ext -Force;',
-        "  $exe = Get-ChildItem -Path $ext -Filter 'ffmpeg.exe' -Recurse | Select-Object -First 1;",
-        `  if ($exe) { Copy-Item (Join-Path $exe.DirectoryName '*') '${targetBinDir.replace(/'/g, "''")}' -Force };`,
-        '  Remove-Item $zip -Force -ErrorAction SilentlyContinue;',
-        '  Remove-Item $ext -Recurse -Force -ErrorAction SilentlyContinue;',
-        '}'
-      ].join(' ');
-      const proc = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', psCmd], {
-        windowsHide: true
-      });
-      proc.on('close', () => {
-        ffmpegDownloadPromise = null;
-        resolve(findFfmpegDir());
-      });
-      proc.on('error', () => {
-        ffmpegDownloadPromise = null;
-        resolve(findFfmpegDir());
-      });
+      logDebug('ffmpeg.exe missing; auto-downloading portable FFmpeg via curl.exe + tar.exe...');
+      const urls = [
+        'https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip',
+        'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip'
+      ];
+      let downloaded = false;
+      for (const u of urls) {
+        try { if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath); } catch (_) {}
+        const ok = await runTool('curl.exe', ['-fL', '--retry', '3', '--retry-delay', '2', '--connect-timeout', '15', '-o', zipPath, u]);
+        if (ok && fs.existsSync(zipPath) && fs.statSync(zipPath).size > 5 * 1024 * 1024) {
+          downloaded = true;
+          break;
+        }
+        try { if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath); } catch (_) {}
+      }
+      if (downloaded) {
+        fs.mkdirSync(extDir, { recursive: true });
+        const extracted = await runTool('tar.exe', ['-xf', zipPath, '-C', extDir]);
+        if (extracted) {
+          const foundExe = findFileRecursive(extDir, 'ffmpeg.exe', 5);
+          if (foundExe) {
+            const srcDir = path.dirname(foundExe);
+            for (const entry of fs.readdirSync(srcDir)) {
+              const s = path.join(srcDir, entry);
+              const d = path.join(targetBinDir, entry);
+              try {
+                if (fs.statSync(s).isFile()) fs.copyFileSync(s, d);
+              } catch (_) {}
+            }
+          }
+        }
+      }
     } catch (_) {
+    } finally {
+      try { if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath); } catch (_) {}
+      try { if (fs.existsSync(extDir)) fs.rmSync(extDir, { recursive: true, force: true }); } catch (_) {}
       ffmpegDownloadPromise = null;
-      resolve(findFfmpegDir());
     }
-  });
+    return findFfmpegDir();
+  })();
   return ffmpegDownloadPromise;
 }
 
@@ -438,7 +545,7 @@ function isAudioOnlyStreamUrl(urlStr) {
 
 function isAdNetworkUrl(urlStr) {
   if (!urlStr) return false;
-  return /(serving-sys\.|eyeblaster\.|flashtalking\.|adriver\.ru|adfox\.ru|betweendigital\.|buzzoola\.|videonow\.ru|pladform\.ru|mradx\.net|target\.my\.com|ads\.vk\.com|googlesyndication\.com|doubleclick\.net|an\.yandex\.ru|yandexadexchange|2mdn\.net)/i.test(urlStr);
+  return /(serving-sys\.|eyeblaster\.|flashtalking\.|adriver\.ru|adfox\.ru|betweendigital\.|buzzoola\.|videonow\.ru|pladform\.ru|mradx\.net|target\.my\.com|ads\.vk\.com|googlesyndication\.com|doubleclick\.net|an\.yandex\.ru|yandexadexchange|2mdn\.net|livecampreview|\/roomad|thumb\.live\.mmcdn\.com|streams\.vcmdiawe\.com|s\.pemsrv\.com|crt\.livesex\.com|exoclick|trafficjunky|juicyads|\/videopreview\/|\/thumbs169\/|[_-]preview\.(mp4|webm|m3u8)(\?|$))/i.test(urlStr);
 }
 
 function isValidOutputFile(filePath) {
@@ -548,59 +655,53 @@ function pickSavePathWindows(defaultFileName, ext) {
     else if (extLower === 'mp3') filter = 'MP3 Audio (*.mp3)|*.mp3|All Files (*.*)|*.*';
     else if (extLower === 'png') filter = 'PNG Image (*.png)|*.png|All Files (*.*)|*.*';
 
-    const escPs = (s) => String(s || '').replace(/'/g, "''");
-    const psScript = [
-      "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
-      "Add-Type -AssemblyName System.Windows.Forms",
-      'Add-Type -TypeDefinition \'using System; using System.Runtime.InteropServices; public class HdDpi { [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value); [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); }\' -ErrorAction SilentlyContinue',
-      "try { if (-not [HdDpi]::SetProcessDpiAwarenessContext([IntPtr](-4))) { [HdDpi]::SetProcessDPIAware() | Out-Null } } catch { try { [HdDpi]::SetProcessDPIAware() | Out-Null } catch {} }",
-      "[System.Windows.Forms.Application]::EnableVisualStyles()",
-      "try { [System.Windows.Forms.Application]::SetCompatibleTextRenderingDefault($false) } catch {}",
-      "$owner = New-Object System.Windows.Forms.Form",
-      "$owner.TopMost = $true",
-      "$owner.ShowInTaskbar = $false",
-      "$owner.ShowIcon = $false",
-      "$owner.WindowState = [System.Windows.Forms.FormWindowState]::Normal",
-      "$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual",
-      "$owner.Location = New-Object System.Drawing.Point(-32000, -32000)",
-      "$owner.Size = New-Object System.Drawing.Size(1, 1)",
-      "$owner.Opacity = 0",
-      "$owner.Show()",
-      "$owner.Activate()",
-      "$dlg = New-Object System.Windows.Forms.SaveFileDialog",
-      "$dlg.Title = 'HellDownloader - Save As'",
-      `$dlg.InitialDirectory = '${escPs(initialDir)}'`,
-      `$dlg.FileName = '${escPs(defaultFileName)}'`,
-      `$dlg.DefaultExt = '${escPs(extLower)}'`,
-      "$dlg.AddExtension = $true",
-      "$dlg.OverwritePrompt = $true",
-      `$dlg.Filter = '${escPs(filter)}'`,
-      "$res = $dlg.ShowDialog($owner)",
-      "$owner.Close()",
-      "$owner.Dispose()",
-      "if ($res -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($dlg.FileName) }"
-    ].join('; ');
+    const scriptPath = fs.existsSync(path.join(hostDir, 'save_dialog.ps1'))
+      ? path.join(hostDir, 'save_dialog.ps1')
+      : path.join(publicSafeDir, 'save_dialog.ps1');
+    if (!fs.existsSync(scriptPath)) {
+      logDebug('save_dialog.ps1 not found; falling back to Chrome Save As dialog');
+      resolve({ status: 'fallback', path: null });
+      return;
+    }
 
-    const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
     const proc = spawn(
       'powershell.exe',
-      ['-NoProfile', '-STA', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded],
+      [
+        '-NoProfile',
+        '-STA',
+        '-File', scriptPath,
+        '-InitialDir', initialDir,
+        '-FileName', String(defaultFileName || `video.${extLower}`),
+        '-DefaultExt', extLower,
+        '-Filter', filter
+      ],
       { windowsHide: true }
     );
     activeProc = proc;
     let out = '';
     proc.stdout.on('data', (d) => { out += d.toString('utf8'); });
-    proc.on('close', () => {
+    proc.on('close', (code) => {
       if (activeProc === proc) activeProc = null;
-      const chosen = out.trim();
-      if (chosen) {
-        setLastSaveDir(path.dirname(chosen));
+      const trimmed = out.trim();
+      if (trimmed.startsWith('SELECTED:')) {
+        const chosen = trimmed.slice('SELECTED:'.length).trim();
+        if (chosen) {
+          setLastSaveDir(path.dirname(chosen));
+          resolve({ status: 'selected', path: chosen });
+          return;
+        }
       }
-      resolve(chosen || null);
+      if (trimmed === 'CANCELLED') {
+        resolve({ status: 'cancelled', path: null });
+        return;
+      }
+      logDebug(`save_dialog.ps1 did not complete cleanly (code=${code}); falling back to Chrome Save As dialog`);
+      resolve({ status: 'fallback', path: null });
     });
     proc.on('error', () => {
       if (activeProc === proc) activeProc = null;
-      resolve(null);
+      logDebug('powershell.exe unavailable for save_dialog.ps1; falling back to Chrome Save As dialog');
+      resolve({ status: 'fallback', path: null });
     });
   });
 }
@@ -676,7 +777,7 @@ function moveFileReplacing(srcPath, dstPath) {
 
 function writeTempCookies(cookiesTxt) {
   if (!cookiesTxt || typeof cookiesTxt !== 'string' || !cookiesTxt.trim()) return null;
-  const tmpFile = path.join(getAsciiTempDir(), `vc_cookies_${Date.now()}_${Math.random().toString(36).slice(2)}.txt`);
+  const tmpFile = path.join(getPrivateTempDir(), `vc_cookies_${Date.now()}_${Math.random().toString(36).slice(2)}.txt`);
   fs.writeFileSync(tmpFile, cookiesTxt, 'utf8');
   return tmpFile;
 }
@@ -735,7 +836,7 @@ function copyPngFileToWindowsClipboard(pngPath) {
       `$img = [System.Drawing.Image]::FromFile('${safePath}');`,
       'try { [System.Windows.Forms.Clipboard]::SetImage($img); } finally { $img.Dispose(); }'
     ].join(' ');
-    const proc = spawn('powershell.exe', ['-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', psCmd], {
+    const proc = spawn('powershell.exe', ['-STA', '-NoProfile', '-Command', psCmd], {
       windowsHide: true
     });
     const timer = setTimeout(() => {
@@ -890,8 +991,7 @@ function queryDohEndpoint(endpointUrl) {
       endpointUrl,
       {
         headers: { accept: 'application/dns-json' },
-        timeout: 2500,
-        rejectUnauthorized: false
+        timeout: 2500
       },
       (res) => {
         let body = '';
@@ -1077,9 +1177,96 @@ function isDnsFailureText(text) {
   return /(getaddrinfo failed|Failed to resolve|Errno 11001|Name or service not known|Temporary failure in name resolution)/i.test(text || '');
 }
 
-async function runDumpJsonOnce(ytdlp, ffmpegDir, targetUrl, cookieFile, userAgent, referer, forceProxy = false, customHeaders = null) {
+function isProxyConnectionErrorText(text) {
+  return /(Unable to connect to proxy|ProxyError|Cannot connect to proxy|WinError 10061)/i.test(text || '');
+}
+
+function isYouTubeNetworkBlockText(text) {
+  return /(Read timed out|Connection timed out|HTTPSConnectionPool|UNEXPECTED_EOF_WHILE_READING|SSLError|EOF occurred in violation of protocol|ConnectionResetError|RemoteDisconnected|WinError 10054)/i.test(text || '');
+}
+
+let cachedLocalBypassProxy = { expires: 0, proxyUrl: null };
+
+function probeSocks5Port(port, timeoutMs = 80) {
+  return new Promise((resolve) => {
+    const sock = net.connect({ host: '127.0.0.1', port });
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      try { sock.destroy(); } catch (_) {}
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    sock.on('connect', () => {
+      try { sock.write(Buffer.from([0x05, 0x01, 0x00])); } catch (_) { finish(false); }
+    });
+    sock.on('data', (chunk) => {
+      clearTimeout(timer);
+      finish(Boolean(chunk && chunk.length >= 2 && chunk[0] === 0x05));
+    });
+    sock.on('error', () => { clearTimeout(timer); finish(false); });
+    sock.on('close', () => { clearTimeout(timer); finish(false); });
+  });
+}
+
+function probeHttpProxyPort(port, timeoutMs = 80) {
+  return new Promise((resolve) => {
+    const sock = net.connect({ host: '127.0.0.1', port });
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      try { sock.destroy(); } catch (_) {}
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    sock.on('connect', () => {
+      try {
+        sock.write('HEAD http://www.gstatic.com/generate_204 HTTP/1.1\r\nHost: www.gstatic.com\r\nConnection: close\r\n\r\n');
+      } catch (_) {
+        finish(false);
+      }
+    });
+    sock.on('data', (chunk) => {
+      clearTimeout(timer);
+      const txt = chunk ? chunk.toString('ascii') : '';
+      finish(/^HTTP\/1\.[01]\s+\d{3}/i.test(txt));
+    });
+    sock.on('error', () => { clearTimeout(timer); finish(false); });
+    sock.on('close', () => { clearTimeout(timer); finish(false); });
+  });
+}
+
+async function detectLocalBypassProxy() {
+  if (cachedLocalBypassProxy.expires > Date.now()) {
+    return cachedLocalBypassProxy.proxyUrl;
+  }
+  const candidates = [
+    { port: 1080, type: 'socks5', url: 'socks5://127.0.0.1:1080' },   // ByeDPI / generic SOCKS5
+    { port: 10808, type: 'socks5', url: 'socks5://127.0.0.1:10808' }, // v2rayN / Hiddify SOCKS5
+    { port: 2080, type: 'socks5', url: 'socks5://127.0.0.1:2080' },   // Nekoray SOCKS5
+    { port: 10809, type: 'http', url: 'http://127.0.0.1:10809' },     // v2rayN / Hiddify HTTP
+    { port: 12334, type: 'http', url: 'http://127.0.0.1:12334' },     // Hiddify HTTP
+    { port: 7890, type: 'http', url: 'http://127.0.0.1:7890' }        // Clash / Mihomo HTTP
+  ];
+  const results = await Promise.all(
+    candidates.map(async (c) => {
+      const ok = c.type === 'socks5' ? await probeSocks5Port(c.port) : await probeHttpProxyPort(c.port);
+      return ok ? c.url : null;
+    })
+  );
+  const found = results.find(Boolean) || null;
+  if (found) {
+    logDebug(`Auto-detected live local bypass proxy: ${found}`);
+  }
+  cachedLocalBypassProxy = { expires: Date.now() + 45 * 1000, proxyUrl: found };
+  return found;
+}
+
+async function runDumpJsonOnce(ytdlp, ffmpegDir, targetUrl, cookieFile, userAgent, referer, forceProxy = false, customHeaders = null, explicitProxy = undefined) {
   const isYt = isYouTubeUrl(targetUrl);
-  const proxyUrl = await getDohProxyIfNeeded(targetUrl, forceProxy);
+  const proxyUrl = explicitProxy !== undefined ? explicitProxy : await getDohProxyIfNeeded(targetUrl, forceProxy);
   return new Promise((resolve) => {
     const args = [
       '--dump-single-json',
@@ -1088,7 +1275,7 @@ async function runDumpJsonOnce(ytdlp, ffmpegDir, targetUrl, cookieFile, userAgen
       '--force-ipv4',
       '--js-runtimes', `node:${process.execPath}`
     ];
-    if (proxyUrl) args.push('--proxy', proxyUrl);
+    if (proxyUrl !== null && proxyUrl !== undefined) args.push('--proxy', proxyUrl);
     if (ffmpegDir) args.push('--ffmpeg-location', ffmpegDir);
     if (cookieFile && fs.existsSync(cookieFile)) args.push('--cookies', cookieFile);
     if (userAgent && !isYt) args.push('--user-agent', userAgent);
@@ -1129,10 +1316,21 @@ async function runDumpJsonWithCookieFallback(ytdlp, ffmpegDir, targetUrl, cookie
     const tmpCookie = useCookie ? writeTempCookies(cookiesTxt) : null;
     try {
       let r = await runDumpJsonOnce(ytdlp, ffmpegDir, targetUrl, tmpCookie, userAgent, referer, forceProxy, customHeaders);
+      if (r.code !== 0 && isProxyConnectionErrorText(r.stderr)) {
+        logDebug(`Dead system proxy detected in get_formats (${targetUrl}); retrying direct with --proxy ""`);
+        r = await runDumpJsonOnce(ytdlp, ffmpegDir, targetUrl, tmpCookie, userAgent, referer, false, customHeaders, '');
+      }
       if (r.code !== 0 && !forceProxy && isDnsFailureText(r.stderr)) {
         logDebug(`DNS failure detected in get_formats (${targetUrl}); retrying via DoH local bridge`);
         forceDohProxyGlobal = true;
         r = await runDumpJsonOnce(ytdlp, ffmpegDir, targetUrl, tmpCookie, userAgent, referer, true, customHeaders);
+      }
+      if (r.code !== 0 && isYt && isYouTubeNetworkBlockText(r.stderr)) {
+        const localProxy = await detectLocalBypassProxy();
+        if (localProxy) {
+          logDebug(`YouTube timeout/SSL in get_formats; retrying via local proxy ${localProxy}`);
+          r = await runDumpJsonOnce(ytdlp, ffmpegDir, targetUrl, tmpCookie, userAgent, referer, false, customHeaders, localProxy);
+        }
       }
       return r;
     } finally {
@@ -1225,7 +1423,7 @@ function sendFeedbackViaWebhook(payloadObj, urlStr = FEEDBACK_WEBHOOK_URL, redir
 
 async function handleMessage(msg) {
   const { action, requestId } = msg;
-  if (!['set_autoupdate', 'cleanup', 'ping', 'send_feedback'].includes(action)) {
+  if (!['set_autoupdate', 'get_update_status', 'get_history', 'cleanup', 'ping', 'send_feedback'].includes(action)) {
     logDebug(`Received action: ${action} for url=${msg.url || ''}, candidates=${(msg.streamCandidates || []).length}`);
   }
 
@@ -1292,8 +1490,98 @@ async function handleMessage(msg) {
   }
 
   if (action === 'set_autoupdate') {
-    setAutoUpdateEnabled(Boolean(msg.enabled));
-    sendMessage({ requestId, type: 'autoupdate_set', ok: true, enabled: Boolean(msg.enabled) });
+    const enabled = Boolean(msg.enabled);
+    setAutoUpdateEnabled(enabled);
+    if (enabled) {
+      writeSettingsObject({ availableUpdateVersion: '' });
+    }
+    sendMessage({ requestId, type: 'autoupdate_set', ok: true, enabled });
+    return;
+  }
+
+  if (action === 'get_update_status') {
+    const settings = readSettingsObject();
+    const currentVersion = getLocalAppVersion();
+    const autoUpdate = typeof settings.autoUpdate === 'boolean' ? settings.autoUpdate : true;
+    let updateAvailableVersion = settings.availableUpdateVersion || '';
+    if (updateAvailableVersion && compareSemver(updateAvailableVersion, currentVersion) <= 0) {
+      updateAvailableVersion = '';
+      writeSettingsObject({ availableUpdateVersion: '' });
+    }
+    if (!autoUpdate && !updateAvailableVersion) {
+      const checkRes = await maybeAutoUpdateFromGitHub(false);
+      if (checkRes && checkRes.availableVersion) {
+        updateAvailableVersion = checkRes.availableVersion;
+      }
+    }
+    sendMessage({
+      requestId,
+      type: 'update_status',
+      ok: true,
+      autoUpdate,
+      currentVersion,
+      updateAvailableVersion: autoUpdate ? '' : updateAvailableVersion
+    });
+    return;
+  }
+
+  if (action === 'manual_update') {
+    const updRes = await maybeAutoUpdateFromGitHub(true);
+    sendMessage({
+      requestId,
+      type: 'manual_update_result',
+      ok: Boolean(updRes.ok),
+      updated: Boolean(updRes.updated),
+      version: updRes.version || getLocalAppVersion(),
+      error: updRes.error || ''
+    });
+    return;
+  }
+
+  if (action === 'get_history') {
+    const items = readDownloadHistory().map((item) => ({
+      ...item,
+      exists: Boolean(item.filePath && fs.existsSync(item.filePath))
+    }));
+    sendMessage({
+      requestId,
+      type: 'history_result',
+      ok: true,
+      items
+    });
+    return;
+  }
+
+  if (action === 'clear_history') {
+    try {
+      fs.mkdirSync(userPrivateDir, { recursive: true });
+      fs.writeFileSync(HISTORY_FILE, '[]', 'utf8');
+      sendMessage({ requestId, type: 'history_result', ok: true, items: [] });
+    } catch (err) {
+      sendMessage({ requestId, type: 'history_result', ok: false, items: [], error: err.message });
+    }
+    return;
+  }
+
+  if (action === 'open_file') {
+    try {
+      const targetPath = typeof msg.filePath === 'string' ? msg.filePath.trim().replace(/\//g, '\\') : '';
+      if (targetPath && fs.existsSync(targetPath) && fs.statSync(targetPath).isFile()) {
+        const safePath = targetPath.replace(/"/g, '');
+        const p = spawn('cmd.exe', ['/d', '/c', 'start', '""', `"${safePath}"`], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+          windowsVerbatimArguments: true
+        });
+        p.unref();
+        sendMessage({ requestId, type: 'open_file_result', ok: true });
+      } else {
+        sendMessage({ requestId, type: 'open_file_result', ok: false, error: 'File moved or deleted' });
+      }
+    } catch (err) {
+      sendMessage({ requestId, type: 'open_file_result', ok: false, error: err.message });
+    }
     return;
   }
 
@@ -1381,8 +1669,25 @@ async function handleMessage(msg) {
 
       let res = { code: 1, stdout: '', stderr: '' };
 
+      // 0.5. On Instagram audio/feed pages (e.g. /reels/audio/...), if a captured stream carries a canonical /p/<code/ or /reel/<code/ referer, query that canonical post first so we get full video+audio!
+      const igCanonicalReferer = (() => {
+        if (!/instagram\.com/i.test(msg.url || '')) return '';
+        if (/instagram\.com\/(?:[^/]+\/)?(?:p|reel|reels)\/[A-Za-z0-9_-]{8,15}(?:\/|\?|$)/i.test(msg.url || '') && !/\/reels\/audio\//i.test(msg.url || '')) return '';
+        for (const cand of candidates) {
+          const ref = cand?.referer || '';
+          if (/instagram\.com\/(?:[^/]+\/)?(?:p|reel|reels)\/[A-Za-z0-9_-]{8,15}(?:\/|\?|$)/i.test(ref) && !/\/reels\/audio\//i.test(ref)) {
+            return ref.split('?')[0];
+          }
+        }
+        return '';
+      })();
+      if (igCanonicalReferer) {
+        logDebug(`Resolved canonical Instagram post URL from stream referer: ${igCanonicalReferer}`);
+        res = await runDumpJsonWithCookieFallback(ytdlp, ffmpegDir, igCanonicalReferer, msg.cookiesTxt, msg.userAgent, igCanonicalReferer);
+      }
+
       // 1. If known yt-dlp site with a specific video URL (YouTube, VK, TikTok post, Instagram Reel, etc.), try page URL first
-      if (isDirectYtDlpSite(msg.url)) {
+      if ((res.code !== 0 || !res.stdout.trim()) && isDirectYtDlpSite(msg.url)) {
         res = await runDumpJsonWithCookieFallback(ytdlp, ffmpegDir, msg.url, msg.cookiesTxt, msg.userAgent, msg.url);
       }
 
@@ -1392,9 +1697,12 @@ async function handleMessage(msg) {
       }
 
       // 3. Try captured .m3u8 / .mpd / .mp4 / embed iframe candidates (Yandex Video, VK embeds, Kodik, Ivi, etc.)
+      const isPinterestPinPage = /(^|\.)pinterest\.[a-z.]+\/pin\/\d+/i.test(msg.url || '');
       if (res.code !== 0 || !res.stdout.trim()) {
         for (const cand of candidates.slice(0, 6)) {
           if (isAudioOnlyStreamUrl(cand.url) || isAdNetworkUrl(cand.url)) continue;
+          // On open Pinterest pin pages, never fall back to random v1.pinimg.com recommendation feed streams from tab webRequest
+          if (isPinterestPinPage && /pinimg\.com/i.test(cand.url || '') && !cand.fromActiveVideo) continue;
           // On Archive.org /details/ pages, don't stop at a single .mp4 derivative candidate so step 4 can query the full /details/ item
           if (/archive\.org\/details\//i.test(msg.url || '') && /archive\.org\/download\//i.test(cand.url || '')) continue;
           logDebug(`get_formats trying stream candidate: ${cand.url}`);
@@ -1506,11 +1814,16 @@ async function handleMessage(msg) {
               title: c.title || ''
             }))
         : [];
+      const igUploader = info.uploader_id || info.uploader || info.channel || '';
+      const resolvedTitle = (/instagram\.com/i.test(msg.url || '') && igUploader)
+        ? igUploader
+        : (info.title || igUploader || '');
       sendMessage({
         requestId,
         type: 'formats_result',
         ok: true,
-        title: info.title || '',
+        title: resolvedTitle,
+        uploader: igUploader,
         duration: Number(info.duration) || 0,
         isLive: Boolean(info.is_live),
         qualities,
@@ -1563,26 +1876,54 @@ async function handleMessage(msg) {
       }
 
       sendMessage({ requestId, type: 'progress', percent: 15, stage: 'Choose where to save...' });
-      const chosenPath = await pickSavePathWindows(defaultFileName, 'png');
+      const pickRes = await pickSavePathWindows(defaultFileName, 'png');
       if (myGen !== downloadGeneration) return;
-      if (!chosenPath) {
+      if (pickRes.status === 'cancelled') {
         sendMessage({ requestId, type: 'cancelled', message: 'Save cancelled' });
         return;
       }
 
-      if (hasCached) {
-        fs.copyFileSync(msg.cachedFilePath, chosenPath);
-      } else {
-        const b64 = msg.base64Png.replace(/^data:image\/png;base64,/i, '');
-        fs.writeFileSync(chosenPath, Buffer.from(b64, 'base64'));
-      }
+      if (pickRes.status === 'selected' && pickRes.path) {
+        const chosenPath = pickRes.path;
+        if (hasCached) {
+          fs.copyFileSync(msg.cachedFilePath, chosenPath);
+        } else {
+          const b64 = msg.base64Png.replace(/^data:image\/png;base64,/i, '');
+          fs.writeFileSync(chosenPath, Buffer.from(b64, 'base64'));
+        }
 
-      sendMessage({
-        requestId,
-        type: 'complete',
-        savedFilePath: chosenPath,
-        fileName: path.basename(chosenPath)
-      });
+        recordDownloadHistory({
+          title: msg.title || 'Screenshot',
+          filePath: chosenPath,
+          mode: 'screenshot',
+          quality: qualityTag,
+          ext: 'png'
+        });
+
+        sendMessage({
+          requestId,
+          type: 'complete',
+          savedFilePath: chosenPath,
+          fileName: path.basename(chosenPath)
+        });
+      } else {
+        // Automatic fallback to Chrome Save As dialog if PowerShell dialog was blocked by AV/policy
+        const stageShotPath = hasCached
+          ? msg.cachedFilePath
+          : path.join(getAsciiTempDir(), `vc_shot_save_${Date.now()}.png`);
+        if (!hasCached) {
+          const b64 = msg.base64Png.replace(/^data:image\/png;base64,/i, '');
+          fs.writeFileSync(stageShotPath, Buffer.from(b64, 'base64'));
+          activeTempVideo = stageShotPath;
+        }
+        const downloadUrl = await serveFileForChromeDownload(stageShotPath, defaultFileName, 'png');
+        sendMessage({
+          requestId,
+          type: 'ready_for_chrome_download',
+          downloadUrl,
+          fileName: defaultFileName
+        });
+      }
     } catch (err) {
       cleanupAll();
       sendMessage({ requestId, type: 'error', error: `Failed to save screenshot: ${err.message}` });
@@ -1681,7 +2022,12 @@ async function handleMessage(msg) {
           if (k && v) hdrLines.push(`${k}: ${v}`);
         }
       }
-      const ffArgs = ['-y', '-loglevel', 'error', '-tls_verify', '0', '-rw_timeout', '12000000'];
+      const needsRelaxedFfmpegTls = (u) => /(vk\.com|vk\.ru|vkvideo\.ru|okcdn\.ru|vkuservideo|rtbcdn\.ru|rutube\.ru|strm\.yandex\.ru)/i.test(u || '');
+      const ffArgs = ['-y', '-loglevel', 'error'];
+      if (needsRelaxedFfmpegTls(streamUrl) || needsRelaxedFfmpegTls(msg.url)) {
+        ffArgs.push('-tls_verify', '0');
+      }
+      ffArgs.push('-rw_timeout', '12000000');
       if (hdrLines.length > 0) {
         ffArgs.push('-headers', `${hdrLines.join('\r\n')}\r\n`);
       }
@@ -1792,7 +2138,19 @@ async function handleMessage(msg) {
 
     // Container rule: <= 1080p -> mp4, > 1080p -> mkv, audioOnly -> mp3
     const ext = audioOnly ? 'mp3' : (height <= 1080 ? 'mp4' : 'mkv');
-    const cleanTitle = sanitizeFileName(msg.title || 'video');
+    let rawTitle = msg.title || 'video';
+    if (/^(instagram|video)$/i.test(String(rawTitle).trim()) && /instagram\.com/i.test(msg.url || '')) {
+      const igReserved = /^(p|reel|reels|stories|explore|direct|accounts|audio|tv)$/i;
+      const candUrls = [msg.url, ...(Array.isArray(msg.streamCandidates) ? msg.streamCandidates.map((c) => c?.referer || '') : [])];
+      for (const u of candUrls) {
+        const m = String(u || '').match(/instagram\.com\/([A-Za-z0-9._]{2,35})\/(?:reel|reels|p)\//i);
+        if (m && m[1] && !igReserved.test(m[1])) {
+          rawTitle = m[1];
+          break;
+        }
+      }
+    }
+    const cleanTitle = sanitizeFileName(rawTitle);
     const qualityTag = audioOnly ? 'Audio' : `${height}p`;
     const rangeTag = isFragment
       ? `_[${formatTimeForFilename(startTime)}-${formatTimeForFilename(endTime)}]`
@@ -1806,15 +2164,17 @@ async function handleMessage(msg) {
       percent: 1,
       stage: 'Choose where to save...'
     });
-    const chosenSavePath = await pickSavePathWindows(defaultFileName, ext);
+    const pickRes = await pickSavePathWindows(defaultFileName, ext);
     if (myGen !== downloadGeneration) return;
-    if (!chosenSavePath) {
+    if (pickRes.status === 'cancelled') {
       sendMessage({ requestId, type: 'cancelled', message: 'Save cancelled' });
       return;
     }
+    const useChromeFallback = pickRes.status !== 'selected' || !pickRes.path;
+    const chosenSavePath = useChromeFallback ? null : pickRes.path;
 
     // Stage all temporary yt-dlp/ffmpeg files directly inside the chosen destination folder (avoiding C: drive exhaustion)
-    let workDir = path.dirname(chosenSavePath);
+    let workDir = chosenSavePath ? path.dirname(chosenSavePath) : getAsciiTempDir();
     try {
       fs.accessSync(workDir, fs.constants.W_OK);
     } catch (_) {
@@ -1839,6 +2199,8 @@ async function handleMessage(msg) {
             ? (height <= 1080 ? `res:${height},proto:m3u8,vcodec:h264` : `res:${height},proto:m3u8`)
             : (height <= 1080 ? `res:${height},proto:https,vcodec:h264` : `res:${height},proto:https`))
         : `res:${height},proto:https`;
+      const needsRelaxedFfmpegTls = /(vk\.com|vk\.ru|vkvideo\.ru|okcdn\.ru|vkuservideo|rtbcdn\.ru|rutube\.ru|strm\.yandex\.ru)/i.test(`${targetUrl || ''} ${msg.url || ''}`);
+      const ffInputArgs = `${needsRelaxedFfmpegTls ? '-tls_verify 0 ' : ''}-multiple_requests 1 -reconnect 1 -reconnect_streamed 1 -reconnect_on_network_error 1 -reconnect_on_http_error 5xx -reconnect_delay_max 5 -rw_timeout 15000000`;
       const args = [
         '--no-playlist',
         '--newline',
@@ -1851,14 +2213,14 @@ async function handleMessage(msg) {
         '--concurrent-fragments', isArchiveOrg ? '16' : (isYt ? '3' : '8'),
         '--js-runtimes', `node:${process.execPath}`,
         '--ffmpeg-location', ffmpegDir,
-        '--downloader-args', 'ffmpeg_i:-tls_verify 0 -multiple_requests 1 -reconnect 1 -reconnect_streamed 1 -reconnect_on_network_error 1 -reconnect_on_http_error 5xx -reconnect_delay_max 5 -rw_timeout 15000000'
+        '--downloader-args', `ffmpeg_i:${ffInputArgs}`
       ];
       if (isYt && ytClientOverride) {
         args.push('--extractor-args', `youtube:player_client=${ytClientOverride}`);
       } else if (isYt && !isLiveStream) {
         args.push('--extractor-args', 'youtube:player_skip=hls');
       }
-      if (proxyUrl) {
+      if (proxyUrl !== null && proxyUrl !== undefined) {
         args.push('--proxy', proxyUrl);
       }
 
@@ -1929,9 +2291,11 @@ async function handleMessage(msg) {
           const startStr = formatTimeForYtDlp(startTime);
           const endStr = formatTimeForYtDlp(endTime);
           args.push('--download-sections', `*${startStr}-${endStr}`);
-          // Only re-encode keyframes on ultra-short (< 6s) sub-gop clips; for >= 6s clips stream-copy is 10x-15x faster!
-          if (msg.preciseCut && fragDuration < 6) {
+          // Re-encode at cut points for clips <= 10 minutes so start/end timestamps are frame-accurate,
+          // A/V stays in tight sync, and no silent keyframe tail remains at the end!
+          if (fragDuration <= 600) {
             args.push('--force-keyframes-at-cuts');
+            args.push('--downloader-args', 'ffmpeg_o:-avoid_negative_ts make_zero -shortest');
           }
         }
       }
@@ -1962,7 +2326,7 @@ async function handleMessage(msg) {
         if (applyScale) {
           ffArgs.push('-vf', `scale='if(lt(iw,ih),${height},-2)':'if(lt(iw,ih),-2,${height})'`);
         }
-        ffArgs.push('-c:v', 'libx264', '-preset', 'superfast', '-crf', '18', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart');
+        ffArgs.push('-c:v', 'libx264', '-preset', 'superfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-avoid_negative_ts', 'make_zero', '-shortest', '-movflags', '+faststart');
       }
       ffArgs.push(outputPath);
 
@@ -2226,7 +2590,7 @@ async function handleMessage(msg) {
               requestId,
               type: 'progress',
               percent: pct,
-              stage: `Cutting fragment: ${pct}% (${curClock} / ${totClock})`
+              stage: `${msg.isLive ? 'Recording live' : 'Cutting fragment'}: ${pct}% (${curClock} / ${totClock})`
             });
             continue;
           }
@@ -2310,6 +2674,16 @@ async function handleMessage(msg) {
       let code = await runYtDlpProcess(args, false);
       if (myGen !== downloadGeneration) return 1;
 
+      // If yt-dlp hit a dead Windows system proxy (e.g. leftover 127.0.0.1:10809 from closed v2rayN/Hiddify), bypass it with --proxy ""!
+      if (code !== 0 && isProxyConnectionErrorText(errorLines.join('\n')) && myGen === downloadGeneration) {
+        logDebug(`Dead system proxy error during download (${targetUrl}); retrying direct with --proxy ""`);
+        errorLines = [];
+        proxyUrl = '';
+        args = buildYtDlpArgs(targetUrl, useCookies, referer, false, tempVideoPath, proxyUrl, null, customHeaders);
+        code = await runYtDlpProcess(args, false);
+        if (myGen !== downloadGeneration) return 1;
+      }
+
       // If yt-dlp failed with DNS resolution error (e.g. getaddrinfo failed under Zapret without VPN), retry immediately through our built-in DoH bridge!
       if (code !== 0 && !proxyUrl && errorLines.some((l) => isDnsFailureText(l))) {
         logDebug(`DNS failure during download (${targetUrl}); retrying via built-in DoH bridge`);
@@ -2320,6 +2694,19 @@ async function handleMessage(msg) {
         args = buildYtDlpArgs(targetUrl, useCookies, referer, false, tempVideoPath, proxyUrl, null, customHeaders);
         code = await runYtDlpProcess(args, false);
         if (myGen !== downloadGeneration) return 1;
+      }
+
+      // If YouTube timed out or hit a TLS reset, auto-detect any running local bypass proxy (ByeDPI / v2rayN / Nekoray / Hiddify / Clash) and retry transparently!
+      if (code !== 0 && isYt && isYouTubeNetworkBlockText(errorLines.join('\n')) && myGen === downloadGeneration) {
+        const localProxy = await detectLocalBypassProxy();
+        if (localProxy && localProxy !== proxyUrl) {
+          logDebug(`YouTube connection blocked; retrying automatically through local proxy ${localProxy}`);
+          errorLines = [];
+          proxyUrl = localProxy;
+          args = buildYtDlpArgs(targetUrl, useCookies, referer, false, tempVideoPath, proxyUrl, null, customHeaders);
+          code = await runYtDlpProcess(args, false);
+          if (myGen !== downloadGeneration) return 1;
+        }
       }
 
       // If YouTube stalled or failed on a blackholed ISP GGC server (Read timed out / fragment not found / 403 / 503 / ffmpeg network exit), immediately retry with HLS-capable clients!
@@ -2443,6 +2830,19 @@ async function handleMessage(msg) {
       addUrlAttempts(attempts, msg.videoSrc, msg.url);
     }
 
+    // On Instagram audio/feed pages (e.g. /reels/audio/...), prioritize any canonical /p/<code> or /reel/<code> URL carried in stream referers so yt-dlp downloads BOTH video + audio instead of falling back to a video-only DASH m367 stream!
+    if (/instagram\.com/i.test(msg.url || '') && (!/instagram\.com\/(?:[^/]+\/)?(?:p|reel|reels)\/[A-Za-z0-9_-]{8,15}(?:\/|\?|$)/i.test(msg.url || '') || /\/reels\/audio\//i.test(msg.url || ''))) {
+      for (const cand of candidates) {
+        const ref = cand?.referer || '';
+        if (/instagram\.com\/(?:[^/]+\/)?(?:p|reel|reels)\/[A-Za-z0-9_-]{8,15}(?:\/|\?|$)/i.test(ref) && !/\/reels\/audio\//i.test(ref)) {
+          const cleanIgRef = ref.split('?')[0];
+          logDebug(`Using canonical Instagram post URL from stream referer for download: ${cleanIgRef}`);
+          addUrlAttempts(attempts, cleanIgRef, cleanIgRef);
+          break;
+        }
+      }
+    }
+
     if (isDirectYtDlpSite(msg.url)) {
       addUrlAttempts(attempts, msg.url, msg.url);
     }
@@ -2459,9 +2859,12 @@ async function handleMessage(msg) {
     }
 
     // Add captured stream candidates (with Kodik / Pikabu resolution substitution if applicable)
+    const isPinterestPinDownload = /(^|\.)pinterest\.[a-z.]+\/pin\/\d+/i.test(msg.url || '');
     for (const cand of candidates.slice(0, 6)) {
       if (isAdNetworkUrl(cand.url)) continue;
       if (!audioOnly && isAudioOnlyStreamUrl(cand.url)) continue;
+      // On open Pinterest pin pages, never fall back to random v1.pinimg.com recommendation streams from tab webRequest
+      if (isPinterestPinDownload && /pinimg\.com/i.test(cand.url || '') && !cand.fromActiveVideo) continue;
       const ref = cand.referer || msg.url;
       const hdrs = cand.headers || null;
       if (isKodikStreamUrl(cand.url) && !audioOnly && height <= 1080) {
@@ -2544,21 +2947,42 @@ async function handleMessage(msg) {
           : 0;
         if (myGen !== downloadGeneration) return;
 
-        moveFileReplacing(tempVideoPath, chosenSavePath);
-        activeTempVideo = null;
-        deleteMatchingTempFiles(workDir, stagePrefix);
-        activeWorkDir = null;
-        activeStagePrefix = null;
+        if (useChromeFallback) {
+          const downloadUrl = await serveFileForChromeDownload(tempVideoPath, defaultFileName, ext);
+          sendMessage({
+            requestId,
+            type: 'ready_for_chrome_download',
+            downloadUrl,
+            fileName: defaultFileName,
+            requestedHeight: audioOnly ? 0 : height,
+            actualHeight: actualHeight || 0,
+            cropped: Boolean(activeCrop)
+          });
+        } else {
+          moveFileReplacing(tempVideoPath, chosenSavePath);
+          activeTempVideo = null;
+          deleteMatchingTempFiles(workDir, stagePrefix);
+          activeWorkDir = null;
+          activeStagePrefix = null;
 
-        sendMessage({
-          requestId,
-          type: 'complete',
-          savedFilePath: chosenSavePath,
-          fileName: path.basename(chosenSavePath),
-          requestedHeight: audioOnly ? 0 : height,
-          actualHeight: actualHeight || 0,
-          cropped: Boolean(activeCrop)
-        });
+          recordDownloadHistory({
+            title: msg.title || path.basename(chosenSavePath),
+            filePath: chosenSavePath,
+            mode: audioOnly ? 'audio' : (isFragment ? 'fragment' : 'full'),
+            quality: audioOnly ? 'MP3' : `${actualHeight || height}p`,
+            ext
+          });
+
+          sendMessage({
+            requestId,
+            type: 'complete',
+            savedFilePath: chosenSavePath,
+            fileName: path.basename(chosenSavePath),
+            requestedHeight: audioOnly ? 0 : height,
+            actualHeight: actualHeight || 0,
+            cropped: Boolean(activeCrop)
+          });
+        }
       } catch (err) {
         cleanupAll();
         sendMessage({

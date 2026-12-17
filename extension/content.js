@@ -48,6 +48,11 @@
   let suppressContextMenuUntil = 0;
   let hotkeyActiveDown = false;
   let autoUpdateEnabled = true;
+  let availableUpdateVersion = '';
+  let isHistoryOpen = false;
+  let historyItems = [];
+  let historyPage = 0;
+  const HISTORY_PAGE_SIZE = 10;
 
   (async () => {
     if (!isContextValid()) return;
@@ -741,7 +746,7 @@
 
   function isAdStreamUrl(urlStr) {
     if (!urlStr) return true;
-    return /(ttwstatic\.com|tiktok_web_login_static|playback1\.mp4|mradx\.net|target\.my\.com|ads\.vk\.com|googlesyndication\.com|doubleclick\.net|an\.yandex\.ru|yandexadexchange|serving-sys\.|eyeblaster\.|flashtalking\.|adriver\.ru|adfox\.ru|betweendigital\.|buzzoola\.|videonow\.ru|pladform\.ru|2mdn\.net)/i.test(urlStr);
+    return /(ttwstatic\.com|tiktok_web_login_static|playback1\.mp4|mradx\.net|target\.my\.com|ads\.vk\.com|googlesyndication\.com|doubleclick\.net|an\.yandex\.ru|yandexadexchange|serving-sys\.|eyeblaster\.|flashtalking\.|adriver\.ru|adfox\.ru|betweendigital\.|buzzoola\.|videonow\.ru|pladform\.ru|2mdn\.net|livecampreview|\/roomad|thumb\.live\.mmcdn\.com|streams\.vcmdiawe\.com|s\.pemsrv\.com|crt\.livesex\.com|exoclick|trafficjunky|juicyads|stripchat|bongacams|\/videopreview\/|\/thumbs169\/|[_-]preview\.(mp4|webm|m3u8)(\?|$))/i.test(urlStr);
   }
 
   function parsePikabuCdnUrl(urlStr, explicitW = 0, explicitH = 0) {
@@ -834,6 +839,33 @@
     return null;
   }
 
+  function getPinterestOpenPinStreamUrl() {
+    try {
+      if (!/(^|\.)pinterest\.[a-z.]+$/i.test(window.location.hostname)) return '';
+      const pinMatch = window.location.pathname.match(/\/pin\/(\d+)/i);
+      const pinId = pinMatch ? pinMatch[1] : '';
+      const scripts = document.querySelectorAll('script[type="application/json"], script[data-relay-response], script#__PWS_DATA__, script#__PWS_INITIAL_PROPS__');
+      for (const sc of scripts) {
+        const txt = sc.textContent || '';
+        if (!txt || !txt.includes('pinimg.com/videos/')) continue;
+        if (pinId && !txt.includes(pinId)) continue;
+        // Look near the pinId first if present so we pick the opened pin's stream, never a recommendation below
+        let slice = txt;
+        if (pinId) {
+          const idx = txt.indexOf(pinId);
+          if (idx !== -1) {
+            slice = txt.slice(Math.max(0, idx - 600), Math.min(txt.length, idx + 8000));
+          }
+        }
+        const mp4Match = slice.match(/https?:\\?\/\\?\/v\d*\.pinimg\.com\\?\/videos\\?\/[^"'\s\\]+\.mp4/i);
+        if (mp4Match) return mp4Match[0].replace(/\\\//g, '/');
+        const hlsMatch = slice.match(/https?:\\?\/\\?\/v\d*\.pinimg\.com\\?\/videos\\?\/[^"'\s\\]+\.m3u8/i);
+        if (hlsMatch && !/(_audio\.m3u8|\/audio[-_])/i.test(hlsMatch[0])) return hlsMatch[0].replace(/\\\//g, '/');
+      }
+    } catch (_) {}
+    return '';
+  }
+
   function getDirectVideoSrc(videoEl) {
     const v = videoEl || findLocalVideo();
     if (!v) return '';
@@ -844,6 +876,8 @@
     if (/^https?:\/\//i.test(src) && !isAdStreamUrl(src)) return src;
     const sourceEl = v.querySelector('source[src^="http"]');
     if (sourceEl?.src && !isAdStreamUrl(sourceEl.src)) return sourceEl.src;
+    const pinStream = getPinterestOpenPinStreamUrl();
+    if (pinStream) return pinStream;
     const pkbInfo = getPikabuVideoInfo(v);
     if (pkbInfo?.defaultStreamUrl) return pkbInfo.defaultStreamUrl;
     return '';
@@ -1501,11 +1535,14 @@
       }
     }
 
-    // 5. Static fallback right along the visible bottom edge of the rendered video frame (or outerPaneRect if lastExactBarRatio was locked to it)
+    // 5. Static fallback right along the visible bottom edge of the rendered video frame (or pRect/outerPaneRect if lastExactBarRatio was locked to it)
+    const pSizeKey = `${Math.round(pRect.width)}x${Math.round(pRect.height)}`;
     const outerSizeKey = `${Math.round(outerPaneRect.width)}x${Math.round(outerPaneRect.height)}`;
-    const fbBox = (lastExactBarRatio && lastExactVideoSize === outerSizeKey)
-      ? outerPaneRect
-      : ((pRect.width > vRect.width + 40) ? vRect : pRect);
+    const fbBox = (lastExactBarRatio && lastExactVideoSize === pSizeKey)
+      ? pRect
+      : ((lastExactBarRatio && lastExactVideoSize === outerSizeKey)
+        ? outerPaneRect
+        : ((pRect.width > vRect.width + 40) ? vRect : pRect));
     return {
       rect: {
         left: fbBox.left + 12,
@@ -1573,6 +1610,7 @@
   let isFetchingFormats = false;
   const formatsCache = new Map();
   const chaptersCache = new Map();
+  const formatsTitleCache = new Map();
   let userManuallyAdjustedSliders = false;
   let draggingSlider = null;
   let draggingCrop = null;
@@ -1773,6 +1811,9 @@
         remoteFramesMap.delete(fId);
         continue;
       }
+      if (st.isAd || (st.frameUrl && isAdStreamUrl(st.frameUrl)) || (st.videoSrc && isAdStreamUrl(st.videoSrc))) {
+        continue;
+      }
       if (typeof st.topViewportRatio === 'number' && st.topViewportRatio < 0.15) {
         continue;
       }
@@ -1818,7 +1859,22 @@
     if (!IS_TOP_WINDOW) return false;
     const rem = pickBestRemoteIframeState();
     if (!rem) return false;
+    if (rem.isAd || (rem.frameUrl && isAdStreamUrl(rem.frameUrl)) || (rem.videoSrc && isAdStreamUrl(rem.videoSrc))) {
+      return false;
+    }
     if (!localVideoEl) return true;
+
+    const pRoot = getPlayerContainer(localVideoEl);
+    const lRect = getVisibleVideoRect(localVideoEl, pRoot);
+    const localArea = lRect.width * lRect.height;
+    const remArea = rem.topRect ? (rem.topRect.width * rem.topRect.height) : (rem.videoArea || 0);
+
+    // If the main page already has a prominent primary <video> player, never allow a smaller sidebar/banner iframe
+    // (e.g. autoplaying webcam ad banners on video sites) to hijack focus from the main video!
+    const localIsPrimary = lRect.width >= 320 && lRect.height >= 180;
+    if (localIsPrimary && remArea > 0 && remArea < localArea * 0.55) {
+      return false;
+    }
 
     const localPlaying = Boolean(!localVideoEl.paused && !localVideoEl.ended);
     const remPlaying = Boolean(rem.playing);
@@ -1831,10 +1887,6 @@
     if (localInteracted > remInteracted + 500) return false;
     if (remInteracted > localInteracted + 500) return true;
 
-    const pRoot = getPlayerContainer(localVideoEl);
-    const lRect = getVisibleVideoRect(localVideoEl, pRoot);
-    const localArea = lRect.width * lRect.height;
-    const remArea = rem.topRect ? (rem.topRect.width * rem.topRect.height) : (rem.videoArea || 0);
     return remArea >= localArea * 0.75;
   }
 
@@ -2670,6 +2722,8 @@
         return;
       }
       const now = Date.now();
+      // Never report video streams or focus from known ad/webcam banner iframes
+      if (isAdStreamUrl(window.location.href)) return;
       // Throttle background polling when panel is closed to save CPU
       if (!remoteOpen && !isOpen && now - lastIdleTickAt < 1200) {
         return;
@@ -2789,6 +2843,19 @@
 
     // 2. Climb single-visible-video DOM ancestors (including across Shadow DOM boundaries) around active <video> to find post/reel/video permalink on feed sites
     if (v) {
+      // On Instagram /reels/audio/... pages, a clicked reel opens inside a dialog/article — extract its canonical /reel/<shortcode>/ link first
+      if (/instagram\.com\/reels\/audio\//i.test(href)) {
+        const igModal = v.closest?.('[role="dialog"], article, [role="article"]');
+        if (igModal) {
+          const igLinks = igModal.querySelectorAll('a[href]');
+          for (const a of igLinks) {
+            const rawHref = a.href || '';
+            if (/instagram\.com\/(?:[^/]+\/)?(?:reel|reels|p)\/[A-Za-z0-9_-]{8,15}/i.test(rawHref) && !/\/reels\/audio\//i.test(rawHref)) {
+              return rawHref.split('?')[0];
+            }
+          }
+        }
+      }
       const isPortraitOrClipContext =
         /\/clips?(?:\/|$)/i.test(href) ||
         (v.videoHeight > 0 && v.videoWidth > 0 && v.videoHeight > v.videoWidth);
@@ -2845,6 +2912,34 @@
     const v = activeVideo || findLocalVideo();
     if (v?.dataset?.vcMetaTitle && v.dataset.vcMetaTitle.trim()) {
       return v.dataset.vcMetaTitle.trim();
+    }
+
+    // Check if yt-dlp already resolved a clean title/uploader for this URL (crucial for Instagram where document.title is just "Instagram")
+    const cleanUrlNow = getCleanVideoUrl();
+    const cachedFmtTitle = formatsTitleCache.get(cleanUrlNow);
+    if (cachedFmtTitle && !/^(instagram|video)$/i.test(cachedFmtTitle.trim())) {
+      return cachedFmtTitle.trim();
+    }
+
+    // On Instagram, extract the creator account username from canonical URL or active post/dialog DOM instead of generic "Instagram"
+    if (/(^|\.)instagram\.com$/i.test(window.location.hostname)) {
+      const igReserved = /^(p|reel|reels|stories|explore|direct|accounts|audio|tv|about|legal|developer)$/i;
+      const urlUserMatch = cleanUrlNow.match(/instagram\.com\/([A-Za-z0-9._]{2,35})\/(?:reel|reels|p)\//i);
+      if (urlUserMatch && urlUserMatch[1] && !igReserved.test(urlUserMatch[1])) {
+        return urlUserMatch[1];
+      }
+      if (v) {
+        const igCard = v.closest?.('[role="dialog"], article, [role="article"]') || v.parentElement?.parentElement?.parentElement;
+        if (igCard) {
+          const igLinks = igCard.querySelectorAll('a[href^="/"]');
+          for (const a of igLinks) {
+            const m = (a.getAttribute('href') || '').match(/^\/([A-Za-z0-9._]{2,35})\/?(?:\?.*)?$/);
+            if (m && m[1] && !igReserved.test(m[1])) {
+              return m[1];
+            }
+          }
+        }
+      }
     }
 
     if (window.location.pathname.startsWith('/shorts/')) {
@@ -3629,6 +3724,13 @@
         if (typeof res.isLive === 'boolean') {
           liveStatusCache.set(pageUrl, res.isLive);
         }
+        const resolvedName = (/(^|\.)instagram\.com$/i.test(window.location.hostname) && res.uploader)
+          ? res.uploader
+          : (res.title || res.uploader || '');
+        if (resolvedName && !/^(instagram|video)$/i.test(resolvedName.trim())) {
+          formatsTitleCache.set(pageUrl, resolvedName.trim().slice(0, 120));
+          refreshVideoState();
+        }
         if (res.duration && res.duration > 0 && Math.abs(res.duration - videoDuration) > 2) {
           videoDuration = res.duration;
           if (endTime > videoDuration) endTime = videoDuration;
@@ -3716,7 +3818,7 @@
     panelEl.innerHTML = `
       <div class="vc-header" id="vc-drag-handle">
         <div class="vc-brand">
-          <span class="vc-devil-logo" aria-hidden="true">😈</span>
+          <img class="vc-devil-logo" src="${chrome.runtime.getURL('icons/icon-48.png')}" alt="" aria-hidden="true" />
           <span>HellDownloader</span>
         </div>
         <div class="vc-header-actions">
@@ -3725,6 +3827,7 @@
               <circle cx="12" cy="12" r="3"/>
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
             </svg>
+            <span class="vc-update-dot vc-hidden" id="vc-update-dot"></span>
           </button>
           <button type="button" class="vc-close-btn" id="vc-close-btn" title="Close">
             <svg viewBox="0 0 12 12" fill="none" aria-hidden="true">
@@ -3742,6 +3845,14 @@
                 <span class="vc-au-box" id="vc-au-box">✓</span>
                 <span class="vc-au-label" id="vc-au-label">On</span>
               </button>
+            </div>
+            <div class="vc-update-banner vc-hidden" id="vc-update-banner">
+              <div class="vc-update-title" id="vc-update-title">New version available</div>
+              <div class="vc-update-actions">
+                <button type="button" class="vc-update-btn-primary" id="vc-manual-update-btn">Update</button>
+                <button type="button" class="vc-update-btn-gh" id="vc-open-github-btn">GitHub</button>
+              </div>
+              <div class="vc-update-msg vc-hidden" id="vc-update-msg"></div>
             </div>
           </div>
         </div>
@@ -3885,6 +3996,28 @@
           </div>
         </div>
 
+        <div class="vc-downloads-section ${isAdvancedView ? '' : 'vc-hidden'}" id="vc-downloads-section">
+          <button type="button" class="vc-downloads-toggle-btn" id="vc-downloads-toggle-btn" aria-expanded="false">
+            <span class="vc-dl-toggle-left">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+              </svg>
+              <span id="vc-downloads-toggle-label">Downloaded files</span>
+            </span>
+            <svg class="vc-dl-chev" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">
+              <path d="M2 3.2L5 6.8L8 3.2H2Z"/>
+            </svg>
+          </button>
+
+          <div class="vc-downloads-drawer vc-hidden" id="vc-downloads-drawer">
+            <div class="vc-downloads-list" id="vc-downloads-list"></div>
+            <div class="vc-downloads-footer vc-hidden" id="vc-downloads-footer">
+              <div class="vc-downloads-pages" id="vc-downloads-pages"></div>
+              <button type="button" class="vc-downloads-clear-btn" id="vc-downloads-clear-btn" title="Clear download history">Clear</button>
+            </div>
+          </div>
+        </div>
+
         <div class="vc-bottom-bar" id="vc-bottom-bar">
           <button type="button" class="vc-advanced-toggle-btn ${isAdvancedView ? 'vc-open' : ''}" id="vc-advanced-toggle-btn" aria-expanded="${isAdvancedView ? 'true' : 'false'}">
             <svg class="vc-adv-tri" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">
@@ -3930,11 +4063,139 @@
     const btn = byId('vc-autoupdate-btn');
     const box = byId('vc-au-box');
     const lbl = byId('vc-au-label');
-    if (!btn || !box) return;
-    btn.classList.toggle('vc-au-on', autoUpdateEnabled);
-    btn.classList.toggle('vc-au-off', !autoUpdateEnabled);
-    box.textContent = autoUpdateEnabled ? '✓' : '';
-    if (lbl) lbl.textContent = autoUpdateEnabled ? 'On' : 'Off';
+    if (btn && box) {
+      btn.classList.toggle('vc-au-on', autoUpdateEnabled);
+      btn.classList.toggle('vc-au-off', !autoUpdateEnabled);
+      box.textContent = autoUpdateEnabled ? '✓' : '';
+      if (lbl) lbl.textContent = autoUpdateEnabled ? 'On' : 'Off';
+    }
+    const showUpdateAlert = !autoUpdateEnabled && Boolean(availableUpdateVersion);
+    byId('vc-update-dot')?.classList.toggle('vc-hidden', !showUpdateAlert);
+    const banner = byId('vc-update-banner');
+    const titleEl = byId('vc-update-title');
+    if (banner) {
+      banner.classList.toggle('vc-hidden', !showUpdateAlert);
+    }
+    if (titleEl && availableUpdateVersion) {
+      titleEl.textContent = `New version v${availableUpdateVersion.replace(/^v/i, '')} available`;
+    }
+  }
+
+  async function refreshUpdateStatus() {
+    if (!isContextValid()) return;
+    try {
+      const res = await chrome.runtime.sendMessage({ type: 'GET_UPDATE_STATUS' });
+      if (res && res.ok) {
+        if (typeof res.autoUpdate === 'boolean') autoUpdateEnabled = res.autoUpdate;
+        availableUpdateVersion = res.updateAvailableVersion || '';
+        updateAutoUpdateUI();
+      }
+    } catch (_) {}
+  }
+
+  function renderDownloadHistoryUI() {
+    const listEl = byId('vc-downloads-list');
+    const footerEl = byId('vc-downloads-footer');
+    const pagesEl = byId('vc-downloads-pages');
+    if (!listEl) return;
+
+    if (!Array.isArray(historyItems) || historyItems.length === 0) {
+      listEl.innerHTML = '<div class="vc-dl-empty">No downloads yet</div>';
+      footerEl?.classList.add('vc-hidden');
+      return;
+    }
+
+    const totalPages = Math.min(3, Math.max(1, Math.ceil(historyItems.length / HISTORY_PAGE_SIZE)));
+    if (historyPage >= totalPages) historyPage = totalPages - 1;
+    if (historyPage < 0) historyPage = 0;
+
+    const startIdx = historyPage * HISTORY_PAGE_SIZE;
+    const pageSlice = historyItems.slice(startIdx, startIdx + HISTORY_PAGE_SIZE);
+
+    listEl.innerHTML = '';
+    for (const item of pageSlice) {
+      const row = document.createElement('div');
+      row.className = `vc-dl-item${item.exists === false ? ' vc-dl-missing' : ''}`;
+
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'vc-dl-open-btn';
+      openBtn.title = item.exists === false
+        ? `${item.fileName || item.title} (File moved or deleted)`
+        : `Open ${item.fileName || item.title}`;
+
+      const badge = document.createElement('span');
+      const modeTag = item.mode === 'screenshot'
+        ? 'PNG'
+        : (item.mode === 'audio' || item.ext === 'mp3' ? 'MP3' : (item.mode === 'fragment' ? 'CUT' : (item.ext || 'MP4').toUpperCase()));
+      badge.className = `vc-dl-badge vc-dl-badge-${item.mode === 'screenshot' ? 'shot' : (modeTag === 'MP3' ? 'mp3' : (item.mode === 'fragment' ? 'cut' : 'vid'))}`;
+      badge.textContent = modeTag;
+
+      const textWrap = document.createElement('span');
+      textWrap.className = 'vc-dl-text';
+      textWrap.textContent = item.title || item.fileName || 'File';
+
+      const meta = document.createElement('span');
+      meta.className = 'vc-dl-meta';
+      meta.textContent = item.quality || '';
+
+      openBtn.appendChild(badge);
+      openBtn.appendChild(textWrap);
+      if (item.quality) openBtn.appendChild(meta);
+
+      openBtn.addEventListener('click', async () => {
+        if (!item.filePath) return;
+        const r = await chrome.runtime.sendMessage({ type: 'OPEN_FILE', filePath: item.filePath }).catch(() => null);
+        if (r && !r.ok) {
+          item.exists = false;
+          renderDownloadHistoryUI();
+        }
+      });
+
+      const folderBtn = document.createElement('button');
+      folderBtn.type = 'button';
+      folderBtn.className = 'vc-dl-folder-btn';
+      folderBtn.title = 'Show in Folder';
+      folderBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
+      folderBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!item.filePath) return;
+        chrome.runtime.sendMessage({ type: 'REVEAL_FILE', filePath: item.filePath }).catch(() => {});
+      });
+
+      row.appendChild(openBtn);
+      row.appendChild(folderBtn);
+      listEl.appendChild(row);
+    }
+
+    if (footerEl && pagesEl) {
+      footerEl.classList.remove('vc-hidden');
+      pagesEl.innerHTML = '';
+      if (totalPages > 1) {
+        for (let p = 0; p < totalPages; p++) {
+          const pb = document.createElement('button');
+          pb.type = 'button';
+          pb.className = `vc-dl-page-btn${p === historyPage ? ' vc-active' : ''}`;
+          pb.textContent = String(p + 1);
+          pb.addEventListener('click', () => {
+            historyPage = p;
+            renderDownloadHistoryUI();
+          });
+          pagesEl.appendChild(pb);
+        }
+      }
+    }
+  }
+
+  async function refreshDownloadHistory() {
+    if (!isContextValid()) return;
+    try {
+      const res = await chrome.runtime.sendMessage({ type: 'GET_HISTORY' });
+      if (res && res.ok && Array.isArray(res.items)) {
+        historyItems = res.items;
+        renderDownloadHistoryUI();
+      }
+    } catch (_) {}
   }
 
   function getHotkeyLabel(hk) {
@@ -4460,7 +4721,76 @@
       try {
         await chrome.storage.local.set({ vcAutoUpdateV1: autoUpdateEnabled });
       } catch (_) {}
-      chrome.runtime.sendMessage({ type: 'SET_AUTOUPDATE', enabled: autoUpdateEnabled }).catch(() => {});
+      await chrome.runtime.sendMessage({ type: 'SET_AUTOUPDATE', enabled: autoUpdateEnabled }).catch(() => {});
+      if (!autoUpdateEnabled) {
+        refreshUpdateStatus();
+      }
+    });
+
+    byId('vc-manual-update-btn')?.addEventListener('click', async () => {
+      const btn = byId('vc-manual-update-btn');
+      const msgEl = byId('vc-update-msg');
+      if (!btn) return;
+      btn.disabled = true;
+      btn.textContent = 'Updating...';
+      if (msgEl) {
+        msgEl.classList.add('vc-hidden');
+        msgEl.textContent = '';
+      }
+      try {
+        const res = await chrome.runtime.sendMessage({ type: 'MANUAL_UPDATE' });
+        if (res && res.ok && res.updated) {
+          availableUpdateVersion = '';
+          if (msgEl) {
+            msgEl.textContent = `Updated to v${res.version}! Reloading...`;
+            msgEl.classList.remove('vc-hidden');
+          }
+          chrome.runtime.sendMessage({ type: 'RELOAD_EXTENSION' }).catch(() => {});
+        } else {
+          btn.disabled = false;
+          btn.textContent = 'Update';
+          if (msgEl) {
+            msgEl.textContent = res?.error || 'Already up to date';
+            msgEl.classList.remove('vc-hidden');
+          }
+        }
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = 'Update';
+        if (msgEl) {
+          msgEl.textContent = err?.message || 'Update failed';
+          msgEl.classList.remove('vc-hidden');
+        }
+      }
+    });
+
+    byId('vc-open-github-btn')?.addEventListener('click', () => {
+      chrome.runtime.sendMessage({
+        type: 'OPEN_EXTERNAL_URL',
+        url: 'https://github.com/ArkadyYum/HellDownloader/releases/latest'
+      }).catch(() => {});
+    });
+
+    byId('vc-downloads-toggle-btn')?.addEventListener('click', () => {
+      isHistoryOpen = !isHistoryOpen;
+      const drawer = byId('vc-downloads-drawer');
+      const toggleBtn = byId('vc-downloads-toggle-btn');
+      drawer?.classList.toggle('vc-hidden', !isHistoryOpen);
+      toggleBtn?.classList.toggle('vc-open', isHistoryOpen);
+      toggleBtn?.setAttribute('aria-expanded', isHistoryOpen ? 'true' : 'false');
+      if (isHistoryOpen) {
+        historyPage = 0;
+        refreshDownloadHistory();
+      }
+    });
+
+    byId('vc-downloads-clear-btn')?.addEventListener('click', async () => {
+      const res = await chrome.runtime.sendMessage({ type: 'CLEAR_HISTORY' }).catch(() => null);
+      if (res && res.ok) {
+        historyItems = [];
+        historyPage = 0;
+        renderDownloadHistoryUI();
+      }
     });
 
     const header = byId('vc-drag-handle');
@@ -4538,6 +4868,13 @@
     const syncOptionsDrawerVisibility = () => {
       byId('vc-video-info-top')?.classList.toggle('vc-hidden', !isAdvancedView);
       byId('vc-advanced-top')?.classList.toggle('vc-hidden', !(isAdvancedView && mode === 'fragment'));
+      byId('vc-downloads-section')?.classList.toggle('vc-hidden', !isAdvancedView);
+      if (!isAdvancedView) {
+        isHistoryOpen = false;
+        byId('vc-downloads-drawer')?.classList.add('vc-hidden');
+        byId('vc-downloads-toggle-btn')?.classList.remove('vc-open');
+        byId('vc-downloads-toggle-btn')?.setAttribute('aria-expanded', 'false');
+      }
       const advBtn = byId('vc-advanced-toggle-btn');
       const advLbl = byId('vc-advanced-toggle-label');
       advBtn?.classList.toggle('vc-open', isAdvancedView);
@@ -4993,6 +5330,11 @@
     panelEl.classList.toggle('vc-hidden', !isOpen);
     if (isOpen) {
       isAdvancedView = false;
+      isHistoryOpen = false;
+      byId('vc-downloads-section')?.classList.add('vc-hidden');
+      byId('vc-downloads-drawer')?.classList.add('vc-hidden');
+      byId('vc-downloads-toggle-btn')?.classList.remove('vc-open');
+      byId('vc-downloads-toggle-btn')?.setAttribute('aria-expanded', 'false');
       byId('vc-video-info-top')?.classList.add('vc-hidden');
       byId('vc-advanced-top')?.classList.add('vc-hidden');
       byId('vc-settings-popover')?.classList.add('vc-hidden');
@@ -5008,6 +5350,7 @@
       refreshVideoState();
       broadcastStateToFrames();
       fetchFormatsForCurrentVideo(false);
+      refreshUpdateStatus();
     } else {
       byId('vc-settings-popover')?.classList.add('vc-hidden');
       byId('vc-settings-btn')?.classList.remove('vc-active');
@@ -5490,6 +5833,7 @@
         cancelBtn?.classList.add('vc-hidden');
         progActions?.classList.add('vc-hidden');
         byId('vc-post-download-wrap')?.classList.remove('vc-hidden');
+        if (isHistoryOpen) refreshDownloadHistory();
       } else if (ev.type === 'cancelled') {
         if (!isDownloading && (lastDownloadId !== null || lastSavedFilePath)) return;
         isDownloading = false;

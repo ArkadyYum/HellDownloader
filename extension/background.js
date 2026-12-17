@@ -27,9 +27,9 @@ function isMediaStreamUrl(rawUrlStr) {
   if (!urlStr || !/^https?:\/\//i.test(urlStr)) return false;
   const lower = urlStr.toLowerCase();
 
-  // Ignore static UI decoy animations and ad-network video servers (e.g. serving-sys, mradx, doubleclick)
+  // Ignore static UI decoy animations, webcam ad banners, thumbnail previews, and ad-network video servers
   if (lower.includes('ttwstatic.com') || lower.includes('tiktok_web_login_static') || lower.includes('playback1.mp4')) return false;
-  if (/(serving-sys\.|eyeblaster\.|flashtalking\.|adriver\.ru|adfox\.ru|betweendigital\.|buzzoola\.|videonow\.ru|pladform\.ru|MoeVideo|imasdk\.googleapis\.com|2mdn\.net)/i.test(lower)) return false;
+  if (/(serving-sys\.|eyeblaster\.|flashtalking\.|adriver\.ru|adfox\.ru|betweendigital\.|buzzoola\.|videonow\.ru|pladform\.ru|MoeVideo|imasdk\.googleapis\.com|2mdn\.net|livecampreview|\/roomad|thumb\.live\.mmcdn\.com|streams\.vcmdiawe\.com|s\.pemsrv\.com|crt\.livesex\.com|exoclick|trafficjunky|juicyads|\/videopreview\/|\/thumbs169\/|[_-]preview\.(mp4|webm|m3u8)(\?|$))/i.test(lower)) return false;
 
   // Ignore segments (.ts, .m4s), DASH init segments (init-*.mp4), audio-only HLS sub-playlists (audio-*.m3u8 / *_audio.m3u8), images, scripts, tracking, and googlevideo ranges
   if (/\.(ts|m4s|aac|vtt|srt|jpg|jpeg|png|gif|webp|svg|js|css|woff2?)(\?|$)/i.test(lower)) return false;
@@ -165,6 +165,8 @@ function recordStreamForTab(tabId, rawStreamUrl, refererUrl) {
 chrome.webRequest.onBeforeRequest.addListener(
   (details) => {
     if (details.tabId < 0) return;
+    const reqInit = (details.initiator || details.documentUrl || '').toLowerCase();
+    if (/(livecampreview|utm_source=exo|pemsrv\.com|livesex\.com|exoclick|trafficjunky|juicyads)/i.test(reqInit)) return;
     const norm = normalizeStreamUrl(details.url);
     if (isMediaStreamUrl(norm)) {
       recordStreamForTab(details.tabId, norm, details.initiator || details.documentUrl || '');
@@ -409,7 +411,7 @@ function collectTabStreams(tabId, extraStreams = [], pageUrl = '', activeFrameId
   const combined = [];
   const seen = new Set();
 
-  const addCandidate = (rawUrl, referer, bonus = 0) => {
+  const addCandidate = (rawUrl, referer, bonus = 0, fromActiveVideo = false) => {
     for (const url of expandEmbedUrlVariants(rawUrl)) {
       if (!url || !isMediaStreamUrl(url) || seen.has(url)) continue;
       seen.add(url);
@@ -424,6 +426,7 @@ function collectTabStreams(tabId, extraStreams = [], pageUrl = '', activeFrameId
         url,
         referer: referer || pageUrl || '',
         headers,
+        fromActiveVideo: Boolean(fromActiveVideo),
         score: scoreStreamUrl(url) + bonus
       });
     }
@@ -434,12 +437,12 @@ function collectTabStreams(tabId, extraStreams = [], pageUrl = '', activeFrameId
   for (let idx = 0; idx < extraArr.length; idx++) {
     const s = extraArr[idx];
     const posBonus = 35 + Math.max(0, 14 - idx * 2);
-    if (typeof s === 'string') addCandidate(s, pageUrl, posBonus);
-    else if (s?.url) addCandidate(s.url, s.referer || pageUrl, posBonus);
+    if (typeof s === 'string') addCandidate(s, pageUrl, posBonus, true);
+    else if (s?.url) addCandidate(s.url, s.referer || pageUrl, posBonus, true);
   }
 
   // Only fall back to tab-wide webRequest streams if extraStreams did not provide an explicit direct stream or if on an iframe player site
-  const isFeedPage = /(^|\.)(ya\.ru|yandex\.ru|tiktok\.com|instagram\.com|x\.com|twitter\.com)$/i.test(
+  const isFeedPage = /(^|\.)(ya\.ru|yandex\.ru|tiktok\.com|instagram\.com|pinterest\.[a-z.]+|x\.com|twitter\.com)$/i.test(
     (() => { try { return new URL(pageUrl).hostname; } catch (_) { return ''; } })()
   );
   const now = Date.now();
@@ -542,6 +545,68 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         requestId: String(Date.now())
       });
       sendResponse(res);
+      return;
+    }
+
+    if (message.type === 'GET_UPDATE_STATUS') {
+      const res = await runOneShotNative({
+        action: 'get_update_status',
+        requestId: String(Date.now())
+      });
+      sendResponse(res);
+      return;
+    }
+
+    if (message.type === 'MANUAL_UPDATE') {
+      const res = await runOneShotNative({
+        action: 'manual_update',
+        requestId: String(Date.now())
+      });
+      sendResponse(res);
+      return;
+    }
+
+    if (message.type === 'RELOAD_EXTENSION') {
+      sendResponse({ ok: true });
+      setTimeout(() => {
+        try { chrome.runtime.reload(); } catch (_) {}
+      }, 250);
+      return;
+    }
+
+    if (message.type === 'GET_HISTORY') {
+      const res = await runOneShotNative({
+        action: 'get_history',
+        requestId: String(Date.now())
+      });
+      sendResponse(res);
+      return;
+    }
+
+    if (message.type === 'CLEAR_HISTORY') {
+      const res = await runOneShotNative({
+        action: 'clear_history',
+        requestId: String(Date.now())
+      });
+      sendResponse(res);
+      return;
+    }
+
+    if (message.type === 'OPEN_FILE') {
+      const res = await runOneShotNative({
+        action: 'open_file',
+        filePath: message.filePath || '',
+        requestId: String(Date.now())
+      });
+      sendResponse(res);
+      return;
+    }
+
+    if (message.type === 'OPEN_EXTERNAL_URL') {
+      if (message.url && /^https?:\/\//i.test(message.url)) {
+        try { await chrome.tabs.create({ url: message.url }); } catch (_) {}
+      }
+      sendResponse({ ok: true });
       return;
     }
 

@@ -33,7 +33,7 @@
   <p>
     <a href="https://github.com/ArkadyYum/HellDownloader/releases/latest/download/HellDownloader_Setup.zip"><b>Download Installer</b></a> &nbsp;·&nbsp;
     <a href="#-1-click-download--installation-takes-1-minute"><b>Installation Guide</b></a> &nbsp;·&nbsp;
-    <a href="#-whats-new-in-v131"><b>What's New (v1.3.1)</b></a> &nbsp;·&nbsp;
+    <a href="#-whats-new-in-v132"><b>What's New (v1.3.2)</b></a> &nbsp;·&nbsp;
     <a href="https://github.com/ArkadyYum/HellDownloader/discussions/1"><b>💬 Discussions & Feedback</b></a> &nbsp;·&nbsp;
     <a href="https://github.com/ArkadyYum/HellDownloader/issues"><b>Report Bug</b></a> &nbsp;·&nbsp;
     <a href="https://www.donationalerts.com/r/yumarkady"><b>Donate</b></a>
@@ -67,7 +67,16 @@
 
 ---
 
-## 🆕 What's New in v1.3.1
+## 🆕 What's New in v1.3.2
+
+* **🛡️ PowerShell-Free Installer, SHA-256 Verification & Security Hardening:** Rewrote `install.bat` (and auto-FFmpeg recovery) to use built-in Windows `curl.exe` + `tar.exe` + `certutil` SHA-256 verification (zero PowerShell calls during setup — eliminating `PowerShell.DownLoader` antivirus false positives), added strict `[OK]`/`[ERROR]` verification for all 3 binaries, moved private session cookies/settings/history into `%LOCALAPPDATA%\HellDownloader`, restricted write ACLs on `C:\Users\Public\HellDownloader`, restored strict TLS on DoH/FFmpeg, and replaced encoded Save As commands with a clean readable `save_dialog.ps1` + automatic Chrome fallback.
+* **📂 Downloaded Files History (inside `More options`):** Expand `More options` → **`Downloaded files`** to browse your last 30 downloaded videos, clips, MP3s, and screenshots (10 per page × 3 pages) — click any entry to open it in your default player, or click the folder icon on the right to reveal it in Explorer.
+* **🔔 Smart Update Indicator (when `Auto-update` is Off):** Users who disable `Auto-update` in `⚙️` now get a subtle red notification dot when a newer version is released, with one-click **`Update`** and **`GitHub`** buttons inside the settings popover.
+* **🌐 Automatic Local Proxy Detection & Dead System Proxy Bypass:** Automatically detects running local proxies (`127.0.0.1` ports for ByeDPI, v2rayN, Nekoray, Hiddify, Clash) when YouTube times out, and automatically bypasses stale Windows system proxies (`WinError 10061`) via `--proxy ""`.
+* **✂️ Frame-Accurate Fragment Cuts & A/V Sync:** Enabled keyframe re-encoding at cut boundaries with `-avoid_negative_ts make_zero -shortest` for fragments up to 10 minutes — fixing shifted start marks, A/V drift, and silent trailing seconds on YouTube and VK Video, plus locked VK `4:3` slider width when player controls fade out.
+* **🎯 Site & UI Fixes:** Blocked autoplaying sidebar webcam ad-iframes & thumbnail previews from hijacking the active player, fixed Pinterest open-pin stream selection, fixed Instagram `/reels/audio/...` downloads with full audio and creator account filenames (instead of generic `Instagram`), replaced the emoji header icon with the native crisp red `icon-48.png`, and added `%LOCALAPPDATA%\HellDownloader` cleanup to `uninstall.bat`.
+
+### Earlier in v1.3 / v1.3.1
 
 * **💾 Save Location Picker Before Download & Direct-to-Drive Staging:** Clicking **`Download`** (or **`Download PNG`**) now immediately opens a crisp HiDPI native Windows **Save As** dialog before downloading starts (remembering your last folder). Temporary `yt-dlp`/`ffmpeg` chunks are written directly into your chosen folder — zero `C:` drive bloat, no double file copy, and instant **`Show in Folder`** in Explorer.
 * **🧹 Bulletproof `.part` / Temp Cleanup & Clear Merge Status:** Cancelling a download now reliably wipes all temporary `.part` / `.hd_tmp_*` files (with a delayed retry after `taskkill`), startup automatically sweeps any old orphaned temp files from `C:\Users\Public\HellDownloader\temp`, and the progress bar now clearly displays **`Merging video & audio...`** instead of stalling at `97%`.

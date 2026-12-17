@@ -33,7 +33,7 @@ const manifestPath = path.join(extDir, 'manifest.json');
 let manifest = {
   manifest_version: 3,
   name: 'HellDownloader',
-  version: '1.3.1',
+  version: '1.3.2',
   description: 'HellDownloader — universal HTML5 video & frame-accurate fragment clipper up to 4K.',
   key: keyData.keyBase64,
   icons: {
@@ -65,6 +65,12 @@ let manifest = {
   background: {
     service_worker: 'background.js'
   },
+  web_accessible_resources: [
+    {
+      resources: ['icons/icon-48.png'],
+      matches: ['<all_urls>']
+    }
+  ],
   content_scripts: [
     {
       matches: ['<all_urls>'],
@@ -120,10 +126,16 @@ const safeExtDir = path.join(safeRuntimeDir, 'extension');
 fs.mkdirSync(safeBinDir, { recursive: true });
 fs.mkdirSync(safeTempDir, { recursive: true });
 
-// Copy host.js to pure-ASCII runtime dir
+// Copy host.js and save_dialog.ps1 to pure-ASCII runtime dir
 const srcHostJs = path.join(hostDir, 'host.js');
 const dstHostJs = path.join(safeRuntimeDir, 'host.js');
 fs.copyFileSync(srcHostJs, dstHostJs);
+
+const srcSaveDialogPs1 = path.join(hostDir, 'save_dialog.ps1');
+const dstSaveDialogPs1 = path.join(safeRuntimeDir, 'save_dialog.ps1');
+if (fs.existsSync(srcSaveDialogPs1)) {
+  fs.copyFileSync(srcSaveDialogPs1, dstSaveDialogPs1);
+}
 
 // Copy binaries (yt-dlp.exe, ffmpeg.exe if present) to pure-ASCII bin dir (never downgrade a newer auto-updated binary!)
 const localBinDir = path.join(hostDir, 'bin');
@@ -166,21 +178,25 @@ try {
   }
 } catch (_) {}
 
-// Write bootstrap.js that auto-syncs host.js from source folder (only if source is strictly newer) and runs from pure-ASCII dstHostJs
+// Write bootstrap.js that auto-syncs host.js & save_dialog.ps1 from source folder (only if source is strictly newer) and runs from pure-ASCII dstHostJs
 const bootstrapJsPath = path.join(safeRuntimeDir, 'bootstrap.js');
 const bootstrapCode = `const fs = require('fs');
-const src = ${JSON.stringify(srcHostJs)};
-const dst = ${JSON.stringify(dstHostJs)};
-try {
-  if (fs.existsSync(src)) {
-    const sStat = fs.statSync(src);
-    const dStat = fs.existsSync(dst) ? fs.statSync(dst) : null;
-    if (!dStat || sStat.mtimeMs > dStat.mtimeMs + 500) {
-      fs.copyFileSync(src, dst);
+const pairs = [
+  [${JSON.stringify(srcHostJs)}, ${JSON.stringify(dstHostJs)}],
+  [${JSON.stringify(srcSaveDialogPs1)}, ${JSON.stringify(dstSaveDialogPs1)}]
+];
+for (const [src, dst] of pairs) {
+  try {
+    if (fs.existsSync(src)) {
+      const sStat = fs.statSync(src);
+      const dStat = fs.existsSync(dst) ? fs.statSync(dst) : null;
+      if (!dStat || sStat.mtimeMs > dStat.mtimeMs + 500) {
+        fs.copyFileSync(src, dst);
+      }
     }
-  }
-} catch (_) {}
-require(dst);
+  } catch (_) {}
+}
+require(${JSON.stringify(dstHostJs)});
 `;
 fs.writeFileSync(bootstrapJsPath, bootstrapCode, 'utf8');
 
@@ -233,9 +249,53 @@ for (const rk of regKeys) {
   } catch (_) {}
 }
 
+// Restrict write access on C:\Users\Public\HellDownloader to current user, Administrators, and SYSTEM
+// Step 1: Set inheritable ACEs on the folder ONLY (no /T so files are never stripped of permissions!)
+// Step 2: Reset each direct child to cleanly inherit those permissions from safeRuntimeDir
+try {
+  const currentUser = os.userInfo().username;
+  if (currentUser && safeRuntimeDir.toLowerCase().includes('\\public\\')) {
+    execFileSync(
+      'icacls.exe',
+      [
+        safeRuntimeDir,
+        '/inheritance:r',
+        '/grant:r', `${currentUser}:(OI)(CI)F`,
+        '/grant:r', '*S-1-5-32-544:(OI)(CI)F',
+        '/grant:r', '*S-1-5-18:(OI)(CI)F',
+        '/grant:r', '*S-1-5-32-545:(OI)(CI)RX',
+        '/Q'
+      ],
+      { stdio: 'ignore' }
+    );
+    for (const entry of fs.readdirSync(safeRuntimeDir)) {
+      try {
+        execFileSync('icacls.exe', [path.join(safeRuntimeDir, entry), '/reset', '/T', '/C', '/Q'], { stdio: 'ignore' });
+      } catch (_) {}
+    }
+  }
+} catch (_) {}
+
+// Verify all required runtime components before declaring success
+const ytdlpPresent = fs.existsSync(path.join(safeBinDir, 'yt-dlp.exe')) || fs.existsSync(path.join(localBinDir, 'yt-dlp.exe'));
+let ffmpegPresent = fs.existsSync(path.join(safeBinDir, 'ffmpeg.exe')) || fs.existsSync(path.join(localBinDir, 'ffmpeg.exe'));
+if (!ffmpegPresent) {
+  try {
+    execFileSync('where.exe', ['ffmpeg'], { stdio: 'ignore' });
+    ffmpegPresent = true;
+  } catch (_) {}
+}
+const allDepsReady = ytdlpPresent && ffmpegPresent;
+
 console.log('============================================================');
-console.log('  HellDownloader — Installed Successfully!');
+console.log(allDepsReady
+  ? '  HellDownloader — Installed Successfully!'
+  : '  HellDownloader — Installed with WARNINGS (missing tools!)');
 console.log('============================================================');
+console.log('  [OK]    Node.js :', nodeExe);
+console.log(ytdlpPresent ? '  [OK]    yt-dlp  : ready' : '  [ERROR] yt-dlp  : MISSING — re-run install.bat');
+console.log(ffmpegPresent ? '  [OK]    FFmpeg  : ready' : '  [ERROR] FFmpeg  : MISSING — re-run install.bat');
+console.log('------------------------------------------------------------');
 console.log('  Extension ID:      ', keyData.extId);
 console.log('  Runtime Folder:    ', safeRuntimeDir);
 console.log('  Extension Folder:  ', safeExtDir);
