@@ -38,6 +38,15 @@
   display: none !important;
 }
 
+#vc-clipper-panel svg {
+  fill: none !important;
+}
+
+#vc-clipper-panel svg[fill="currentColor"],
+#vc-clipper-panel svg [fill="currentColor"] {
+  fill: currentColor !important;
+}
+
 #vc-clipper-panel {
   position: fixed !important;
   top: 72px;

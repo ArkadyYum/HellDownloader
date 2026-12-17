@@ -872,10 +872,13 @@
     if (v.dataset?.vcStreamUrl && /^https?:\/\//i.test(v.dataset.vcStreamUrl) && !isAdStreamUrl(v.dataset.vcStreamUrl)) {
       return v.dataset.vcStreamUrl;
     }
-    const src = v.currentSrc || v.src || '';
+    const src = (v.currentSrc || v.src || '').replace(/#t=[\d.,:-]+$/i, '');
     if (/^https?:\/\//i.test(src) && !isAdStreamUrl(src)) return src;
     const sourceEl = v.querySelector('source[src^="http"]');
-    if (sourceEl?.src && !isAdStreamUrl(sourceEl.src)) return sourceEl.src;
+    if (sourceEl?.src) {
+      const cleanSource = sourceEl.src.replace(/#t=[\d.,:-]+$/i, '');
+      if (!isAdStreamUrl(cleanSource)) return cleanSource;
+    }
     const pinStream = getPinterestOpenPinStreamUrl();
     if (pinStream) return pinStream;
     const pkbInfo = getPikabuVideoInfo(v);
@@ -3814,7 +3817,8 @@
 
     panelEl = document.createElement('div');
     panelEl.id = 'vc-clipper-panel';
-    panelEl.className = 'vc-hidden';
+    panelEl.className = 'vc-hidden notranslate';
+    panelEl.setAttribute('translate', 'no');
     panelEl.innerHTML = `
       <div class="vc-header" id="vc-drag-handle">
         <div class="vc-brand">

@@ -875,6 +875,9 @@ function normalizeTargetUrl(urlStr) {
   if (vimeoMatch && vimeoMatch[1]) {
     return `https://player.vimeo.com/video/${vimeoMatch[1]}`;
   }
+  // Strip HTML5 media-fragment hashes like #t=0.1 (e.g. DTF/VC leonardo.osnova.io/.../-/format/mp4/#t=0.1)
+  // because yt-dlp's generic extractor misparses ".1" as an unsafe file extension!
+  s = s.replace(/#t=[\d.,:-]+$/i, '');
   return s;
 }
 
